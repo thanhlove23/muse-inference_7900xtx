@@ -50,7 +50,7 @@ def test_defaults(monkeypatch):
         "auto",
         True,
         15,
-        8000,
+        8080,
     )
     expected = dict(
         MUSE_LOCAL_ROLLING_KV="1",

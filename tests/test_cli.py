@@ -83,7 +83,7 @@ def test_valid_override_repairs_invalid_default_before_validation(tmp_path, monk
     from muse_inference import config, runtime
 
     path = tmp_path / "default_config.toml"
-    path.write_text(config.resource_path("default_config.toml").read_text().replace("port = 8000", "port = 0"))
+    path.write_text(config.resource_path("default_config.toml").read_text().replace("port = 8080", "port = 0"))
     monkeypatch.setattr(config, "resource_path", lambda _: path)
     model = tmp_path / "model.pte"
     model.touch()

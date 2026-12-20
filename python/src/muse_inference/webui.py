@@ -23,7 +23,7 @@ from .glimmer import accepts_images
 from .launch import _stop_server, _terminate
 from .runtime import bind_server, serve, supports_images
 
-WEBUI_PORT = 8080
+WEBUI_PORT = 8081
 STARTUP_TIMEOUT = 300
 
 

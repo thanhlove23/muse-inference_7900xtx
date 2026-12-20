@@ -28,7 +28,7 @@ reasoning_efforts = ["low", "medium", "high"]
 
 # Listening address and port. 127.0.0.1 accepts local connections only.
 host = "127.0.0.1"
-port = 8000
+port = 8080
 
 # Token limit per conversation. Must fit the exported model's context limit.
 context = 262144

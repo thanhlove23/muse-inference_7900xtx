@@ -21,7 +21,7 @@ def test_generate_sends_independent_prompts(monkeypatch):
     assert client.generate("First", system="Be brief.", temperature=0, max_tokens=64) == "Hello!"
     assert client.generate("Second") == "Hello!"
     url, kwargs = requests[0]
-    assert url == "http://127.0.0.1:8000/v1/chat/completions"
+    assert url == "http://127.0.0.1:8080/v1/chat/completions"
     assert kwargs["json"] == {
         "messages": [
             {"role": "system", "content": "Be brief."},
@@ -121,7 +121,7 @@ def test_video_part_rejects_invalid_inputs(tmp_path):
     (None, "400 Bad Request"),
 ])
 def test_http_error_shows_server_message_and_preserves_response(monkeypatch, body, visible):
-    request = httpx.Request("POST", "http://127.0.0.1:8000/v1/chat/completions")
+    request = httpx.Request("POST", "http://127.0.0.1:8080/v1/chat/completions")
     response = httpx.Response(400, request=request, **(
         {"json": body} if body is not None else {"text": "non-JSON error"}
     ))

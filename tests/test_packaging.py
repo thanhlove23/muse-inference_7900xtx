@@ -464,7 +464,7 @@ def test_installed_package_uses_its_own_shared_resources(tmp_path, mode):
     )
     shutil.copytree(root / "tokenizers", project / "tokenizers")
     shared = project / "default_config.toml"
-    shared.write_text(shared.read_text().replace("port = 8000", "port = 8082"))
+    shared.write_text(shared.read_text().replace("port = 8080", "port = 8082"))
     environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
 
     def run(arguments, cwd=tmp_path):

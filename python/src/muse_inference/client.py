@@ -41,7 +41,7 @@ class Client:
         timings: bool = False,
     ):
         if base_url is None:
-            base_url = os.environ.get("MUSE_INFERENCE_BASE_URL", "http://127.0.0.1:8000/v1")
+            base_url = os.environ.get("MUSE_INFERENCE_BASE_URL", "http://127.0.0.1:8080/v1")
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout = timeout
