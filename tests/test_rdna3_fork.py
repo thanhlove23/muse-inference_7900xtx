@@ -67,6 +67,10 @@ def test_defaults(monkeypatch):
     assert env["LD_LIBRARY_PATH"] == f"{glimmer.native_dir()}:/rocm/lib:/existing"
     custom = {k: "0" if v != "0" else "1" for k, v in expected.items()}
     assert custom.items() <= glimmer.native_rocm_worker_environment(s, custom).items()
+    # Q4_1 KV frees ~2 GiB VRAM, so vision defaults to GPU unless explicitly overridden
+    s_q4 = load_settings({"native_kv_storage": "q4_1"})
+    assert glimmer.native_rocm_worker_environment(s_q4, {})["MUSE_VISION_DEVICE"] == "gpu"
+    assert glimmer.native_rocm_worker_environment(s_q4, {"MUSE_VISION_DEVICE": "cpu"})["MUSE_VISION_DEVICE"] == "cpu"
 
 
 @pytest.mark.parametrize("version", ["10.0", "10.1"])
@@ -346,11 +350,23 @@ def test_vram_auto_context_sizing(tmp_path, monkeypatch, capsys):
     monkeypatch.delenv("MUSE_AUTO_CONTEXT", raising=False)
     monkeypatch.delenv("MUSE_VRAM_RESERVE_MIB", raising=False)
     monkeypatch.delenv("MUSE_VISION_DEVICE", raising=False)
-    # Default MUSE_VISION_DEVICE=cpu uses 0 MiB GPU VRAM -> full 262,144 even with vision.ptn
+    # Default MUSE_VISION_DEVICE=cpu (with fp16 KV) uses 0 MiB GPU VRAM -> full 262,144 even with vision.ptn
     assert auto_fit_context(m, requested=262144, draft=d, vision=v, kv_storage="fp16", concurrency=1, drm_root=drm) == 262144
     assert capsys.readouterr().err == ""
 
-    # MUSE_VISION_DEVICE=gpu accounts for vision.ptn + workspace and auto-fits (~162K)
+    # With q4_1 KV and unset MUSE_VISION_DEVICE, vision auto-selects GPU and still fits full 262,144 on idle 24 GiB
+    assert auto_fit_context(m, requested=262144, draft=d, vision=v, kv_storage="q4_1", concurrency=1, drm_root=drm) == 262144
+    assert capsys.readouterr().err == ""
+
+    # On a heavily loaded 24 GiB GPU (21,000 MiB free), q4_1 + GPU vision auto-clamps safely with vision=gpu
+    (drm / "card1/device/mem_info_vram_used").write_text(f"{3560 * MIB}\n")
+    q4_busy = auto_fit_context(m, requested=262144, draft=d, vision=v, kv_storage="q4_1", concurrency=1, drm_root=drm)
+    assert 4096 <= q4_busy < 262144 and q4_busy % 256 == 0
+    err_q4 = capsys.readouterr().err
+    assert f"Auto-context: {q4_busy}" in err_q4 and "vision=gpu" in err_q4
+    (drm / "card1/device/mem_info_vram_used").write_text(f"{350 * MIB}\n")
+
+    # MUSE_VISION_DEVICE=gpu with fp16 KV accounts for vision.ptn + workspace and auto-fits (~162K)
     monkeypatch.setenv("MUSE_VISION_DEVICE", "gpu")
     fitted = auto_fit_context(m, requested=262144, draft=d, vision=v, kv_storage="fp16", concurrency=1, drm_root=drm)
     assert fitted == v_ctx

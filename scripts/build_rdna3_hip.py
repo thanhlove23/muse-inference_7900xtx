@@ -75,6 +75,31 @@ for unit in units:
     else:
         (i,) = [i for i, x in enumerate(link) if Path(x).name == unit + ".cu.o"]
         link[i] = obj
+if not args.reuse_attention_mmvq and not any(
+    Path(x).name == "fattn-vec-instance-q4_1-q4_1.cu.o" for x in link
+):
+    q4_1_src = src / "template-instances/fattn-vec-instance-q4_1-q4_1.cu"
+    if q4_1_src.is_file():
+        q4_1_obj = out / "fattn-vec-instance-q4_1-q4_1.o"
+        subprocess.run(
+            [
+                args.rocm / "bin/hipcc",
+                *flags,
+                "-I" + str(headers / "src"),
+                "-I" + str(headers / "include"),
+                "-iquote",
+                headers / "src/ggml-cuda",
+                "-x",
+                "hip",
+                "-c",
+                str(q4_1_src),
+                "-o",
+                str(q4_1_obj),
+            ],
+            cwd=stage,
+            check=True,
+        )
+        link.insert(link.index(out / "fattn.o") + 1, q4_1_obj)
 subprocess.run(link, cwd=args.link_dir or args.link.parent, check=True)
 et = out / "executorch"
 cache = et / "extension/llm/cache"

@@ -23,7 +23,7 @@ from .catalog import DFLASH_DRAFTS
 from .config import Settings
 from .dflash_bf16 import maybe_compact_dflash_bf16
 from .resources import installed_backend, installed_rocm_version, native_dir, resource_path
-from .vram_budget import auto_fit_context
+from .vram_budget import auto_fit_context, default_vision_device
 
 
 def supports_images(model: Path) -> bool:
@@ -709,7 +709,7 @@ def native_rocm_worker_environment(settings: Settings, base_env: dict[str, str] 
     env.setdefault("GGML_HIP_RMSNORM_VEC_FIX", "0")
     env.setdefault("MUSE_PREFILL_MODE", "1b")
     env.setdefault("MUSE_DECODE_W4A16", "1")
-    env.setdefault("MUSE_VISION_DEVICE", "cpu")
+    env.setdefault("MUSE_VISION_DEVICE", default_vision_device(settings.native_kv_storage))
     env.setdefault("MUSE_LOG_TURNS", "1")
     return env
 

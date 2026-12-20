@@ -28,9 +28,16 @@ CONTEXT_ALIGN = 256
 FIXED_OVERHEAD_BYTES = 1536 * MIB
 VISION_WORKSPACE_BYTES = 450 * MIB
 PREFILL_1A_EXTRA_BYTES = 815 * MIB
-# Per-context-row GPU memory with Rolling KV (13 global layers + global F16 attn mask + v2 mask meta)
-BYTES_PER_ROW_FP16 = 13 * 1024 + 2 * 511 + 12  # 14,346 B/row (~13.68 MiB / 1024 rows)
-BYTES_PER_ROW_Q4_1 = 13 * 312 + 2 * 511 + 12   #  5,090 B/row (~4.85 MiB / 1024 rows)
+# Per-context-row GPU memory with Rolling KV (13 global layers + global F16 attn mask + v2 mask meta).
+# Q4_1 also allocates 1 global layer of temporary F16 K/V scratch (2 * 2 * 128 * 2 = 1,024 B/row)
+# inside ggml's MMA_F16 FlashAttention path.
+BYTES_PER_ROW_FP16 = 13 * 1024 + 2 * 511 + 12       # 14,346 B/row (~13.68 MiB / 1024 rows)
+BYTES_PER_ROW_Q4_1 = 13 * 312 + 1024 + 2 * 511 + 12  #  6,114 B/row (~5.83 MiB / 1024 rows)
+
+
+def default_vision_device(kv_storage: str) -> str:
+    """Default vision encoder device: GPU when Q4_1 KV frees ~2 GiB VRAM, else CPU (0 MiB GPU VRAM)."""
+    return "gpu" if kv_storage == "q4_1" else "cpu"
 
 _EXPLICIT_CONTEXT: ContextVar[bool] = ContextVar("muse_explicit_context", default=False)
 
@@ -126,7 +133,7 @@ def auto_fit_context(
     free_bytes, _total_bytes = vram
     draft_bytes = draft.stat().st_size if draft and draft.is_file() else 0
     has_vision = bool(vision and vision.is_file())
-    vision_device = os.environ.get("MUSE_VISION_DEVICE", "cpu").strip().lower()
+    vision_device = os.environ.get("MUSE_VISION_DEVICE", default_vision_device(kv_storage)).strip().lower()
     vision_on_gpu = has_vision and vision_device != "cpu"
     vision_bytes = vision.stat().st_size if vision_on_gpu else 0
     prefill_mode = os.environ.get("MUSE_PREFILL_MODE", "1b").strip().lower()
