@@ -1,6 +1,10 @@
 """Offline checks only. Never start the worker or query a device."""
 
+import hashlib
+import io
 import os
+import runpy
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -72,14 +76,23 @@ def test_defaults(monkeypatch):
         MUSE_SPEC_TREE_MAX_CHILDREN="4",
         MUSE_SPEC_TREE_MAX_DEPTH="15",
         MUSE_SPEC_TREE_TEMP="1.5",
+        MUSE_PREFILL_FUSE_QGKV="1",
+        MUSE_FA_MODE="1",
+        MUSE_FA_MIN_KV="16384",
+        MUSE_FA_MASK_SKIP="0",
         MUSE_VISION_DEVICE="cpu",
         MUSE_LOG_TURNS="1",
     )
     env = glimmer.native_rocm_worker_environment(s, {"LD_LIBRARY_PATH": "/existing"})
     assert expected.items() <= env.items()
+    disabled = dict(MUSE_PREFILL_FUSE_QGKV="0", MUSE_FA_MODE="0", MUSE_FA_MIN_KV="0", MUSE_FA_MASK_SKIP="0")
+    assert disabled.items() <= glimmer.native_rocm_worker_environment(s, disabled.copy()).items()
+    for knob in ("FUSE_GLU", "OPT_TILES", "PREFETCH", "DOWN_SPLIT", "KV_TILE"):
+        assert env.get("MUSE_PREFILL_" + knob, "0") == "0"
     assert env["GGML_CUDA_DISABLE_GRAPHS"] == "1"
     assert env["LD_LIBRARY_PATH"] == f"{glimmer.native_dir()}:/rocm/lib:/existing"
     custom = {k: "0" if v != "0" else "1" for k, v in expected.items()}
+    custom["MUSE_VISION_DEVICE"] = "gpu"
     assert custom.items() <= glimmer.native_rocm_worker_environment(s, custom).items()
     assert "GGML_CUDA_DISABLE_GRAPHS" not in glimmer.native_rocm_worker_environment(
         s, {"GGML_CUDA_DISABLE_GRAPHS": "0"}
@@ -89,6 +102,45 @@ def test_defaults(monkeypatch):
     s_q4 = load_settings({"native_kv_storage": "q4_1"})
     assert glimmer.native_rocm_worker_environment(s_q4, {})["MUSE_VISION_DEVICE"] == "gpu"
     assert glimmer.native_rocm_worker_environment(s_q4, {"MUSE_VISION_DEVICE": "cpu"})["MUSE_VISION_DEVICE"] == "cpu"
+    worker = glimmer.native_rocm_worker_environment
+    assert worker(s_q4, {"MUSE_VISION_DEVICE": " cpu "})["MUSE_VISION_DEVICE"] == "cpu"
+    with pytest.raises(ValueError, match="MUSE_VISION_DEVICE"):
+        worker(s, {"MUSE_VISION_DEVICE": "auto"})
+    assert worker(s, {"MUSE_SPEC_REJ": "1"})["MUSE_SPEC_TREE"] == "0"
+    assert worker(s, {"MUSE_SPEC_REJ": "1", "MUSE_SPEC_TREE": "1"})["MUSE_SPEC_TREE"] == "1"
+
+
+def test_retarget_copy(tmp_path, monkeypatch):
+    script = runpy.run_path(str(Path(__file__).parents[1] / "scripts/retarget_prefill_chunk.py"))
+    edits, copy = script["edits"], script["write_copy"]
+    graph = (511).to_bytes(8, "little") + bytes(2831360 - 8)
+    target = (1025).to_bytes(8, "little") + graph[8:]
+    for key, data in [("STOCK", graph), ("TARGET", target)]:
+        monkeypatch.setitem(edits.__globals__, key, hashlib.sha256(data).hexdigest())
+
+    def archive(compression):
+        source = io.BytesIO()
+        with zipfile.ZipFile(source, "w", compression) as z:
+            z.writestr("program.ptg", graph)
+            z.writestr("weights", b"unchanged")
+        return source
+
+    with pytest.raises(ValueError, match="layout"):
+        edits(archive(zipfile.ZIP_DEFLATED), 1024)
+    source = archive(zipfile.ZIP_STORED)
+    changes = edits(source, 1024)
+    dst = tmp_path / "out.ptn"
+    copy(source, dst, changes)
+    with pytest.raises(FileExistsError):
+        copy(source, dst, changes)
+    with zipfile.ZipFile(dst) as z:
+        assert z.read("program.ptg") == target
+        assert z.read("weights") == b"unchanged"
+    source.truncate(100)
+    with pytest.raises(ValueError, match="Truncated"):
+        copy(source, tmp_path / "bad.ptn", changes)
+    assert list(tmp_path.iterdir()) == [dst]
+
 
 
 @pytest.mark.parametrize("version", ["10.0", "10.1"])

@@ -115,3 +115,17 @@ inline bool fusion_enabled(bool glu) {
     return glu?g:q;
 }
 }
+
+namespace muse {
+inline bool prefill_group(bool glu,int64_t m) {
+    return m>=minimum(getenv("MUSE_PREFILL_MIN_M")) && m<=INT32_MAX/19968 &&
+        parse(getenv("MUSE_PREFILL_MODE"))==K256 &&
+        number(getenv(glu?"MUSE_PREFILL_FUSE_GLU":"MUSE_PREFILL_FUSE_QGKV"),0)==1;
+}
+inline bool group_enabled(bool glu,int64_t m) {
+    return (m>=5 && m<=16 && fusion_enabled(glu)) || prefill_group(glu,m);
+}
+inline bool tile_option(const char *key) {
+    return number(getenv("MUSE_PREFILL_OPT_TILES"),0)==1 && number(getenv(key),0)==1;
+}
+}

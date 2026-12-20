@@ -37,15 +37,11 @@ def elf(path):
     data = path.read_bytes()
     if not data.startswith(b"\x7fELF"):
         raise ValueError(f"Expected ELF: {path}")
-    # Replace a reserved CMake runpath in the packaged copy only.
     dynamic = subprocess.check_output(["readelf", "-d", path], text=True)
-    paths = re.findall(r"\((?:RUNPATH|RPATH)\).*?\[(.*?)\]", dynamic)
-    if paths == ["$ORIGIN"]:
+    paths = re.findall(r"\((RUNPATH|RPATH)\).*?\[(.*?)\]", dynamic)
+    # The legacy mask alone ships with DT_RPATH. Never rewrite ELF bytes.
+    if paths == [("RUNPATH", "$ORIGIN")] or (path == args.mask and paths == [("RPATH", "$ORIGIN")]):
         return data
-    if len(paths) == 1:
-        old = paths[0].encode() + b"\0"
-        if len(old) >= 8 and data.count(old) == 1:
-            return data.replace(old, b"$ORIGIN".ljust(len(old), b"\0"))
     raise ValueError(f"Stage {path} with patchelf --set-rpath '$ORIGIN' first")
 
 

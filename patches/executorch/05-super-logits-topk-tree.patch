@@ -90,20 +90,21 @@
  // Copyright (c) Meta Platforms, Inc. and affiliates.
  // All rights reserved.
  //
-@@ -575,6 +576,29 @@
+@@ -575,6 +576,30 @@
        }
        const std::vector<DFlashDraft::Proposal> drafted = s.run(call, proposals);
        for (size_t j = 0; j < group.size(); ++j) {
 +        const auto& d = drafted.at(j);
++        if (!msa::valid_draft(d)) continue;
 +        auto& dst = out[group[j]];
 +        const auto& req = requests[group[j]];
 +        if ((msa::enabled("MUSE_SPEC_TREE") || msa::enabled("MUSE_SPEC_REJ")) &&
 +            d.length==15 && d.top_k==16 &&
 +            std::all_of(d.scores.begin(),d.scores.end(),[](float v){return std::isfinite(v);})) {
 +          if (msa::enabled("MUSE_SPEC_TREE")) {
-+            auto nodes=msa::tree(d,msa::option("MUSE_SPEC_TREE_MAX_CHILDREN",3,1,8),
-+                msa::option("MUSE_SPEC_TREE_MAX_DEPTH",15,1,15),
-+                msa::option("MUSE_SPEC_TREE_TEMP",1,.001,100));
++            auto nodes=msa::tree(d,msa::int_option("MUSE_SPEC_TREE_MAX_CHILDREN",4,1,8),
++                msa::int_option("MUSE_SPEC_TREE_MAX_DEPTH",15,1,15),
++                msa::option("MUSE_SPEC_TREE_TEMP",1.5,.001,100));
 +            for(auto& node:nodes) {
 +              dst.tokens.push_back(node.token_id);
 +              dst.parents.push_back(node.parent_idx+1);
@@ -761,8 +762,9 @@
 +}
 --- /dev/null
 +++ b/spec_algo.h
-@@ -0,0 +1,198 @@
+@@ -0,0 +1,215 @@
 +#pragma once
++#include <charconv>
 +#include <algorithm>
 +#include <cmath>
 +#include <cstdint>
@@ -781,6 +783,21 @@
 +  auto v = std::getenv(key);
 +  return v && std::string_view(v) == "1";
 +}
++inline int int_option(const char* key,int fallback,int lo,int hi) {
++  auto v = std::getenv(key);
++  if (!v) return fallback;
++  int x;
++  auto end = v + std::string_view(v).size();
++  auto result = std::from_chars(v,end,x);
++  return result.ec != std::errc{} || result.ptr != end || x<lo || x>hi ? fallback : x;
++}
++template<class Draft>
++bool valid_draft(const Draft& d) {
++  if (d.length<=0 || d.top_k<=0) return false;
++  const size_t n=d.length, k=d.top_k;
++  return n<=SIZE_MAX/k && n*k<=SIZE_MAX/k &&
++      d.scores.size()==n*k*k && d.candidate_ids.size()==n*k;
++}
 +inline double option(const char* key,double fallback,double lo,double hi) {
 +  auto v = std::getenv(key);
 +  if (!v) return fallback;
@@ -795,6 +812,7 @@
 +};
 +template<class Draft>
 +std::vector<Node> tree(const Draft& d,int children,int depth,double temp) {
++  if (d.length!=15 || d.top_k!=16 || !valid_draft(d)) return {};
 +  std::vector<Node> nodes, frontier;
 +  auto expand = [&](int parent,int t,int prev,double score) {
 +    if (t>=depth || t>=d.length) return;

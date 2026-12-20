@@ -28,6 +28,14 @@ BOTH constexpr int slot(int t){return t/256*panel+t%64*5+t%256/64;}
 constexpr int panel=256;
 BOTH constexpr int slot(int t){return t;}
 #endif
+// Convert a global N tile to an original weight/output pair and local column.
+BOTH inline int segment_column(int &n,int &stride) {
+    int j=n<4096?0:n<8192?1:n<8448?2:3;
+    n-=j<2?4096*j:8192+(j-2)*256;
+    stride=j<2?4096:256;
+    return j;
+}
+BOTH constexpr int kv_slot(int t){ return 256+t%32+t/32*64; }
 #undef BOTH
 #ifdef DEVICE_LIB
 #include <hip/hip_runtime.h>
@@ -52,7 +60,7 @@ extern "C" __global__ void quantize_a8_k256(const float* x,int8_t* q,float2* met
     if(!l)meta[r]=make_float2(d,d*sum);
 }
 template<int C> struct Stage {
-    I4 a[2],w[C/2];
+    I4 a[2],w[(C+1)/2];
     __device__ void fetch(const I4* x,const Q4* b,int s,int k,int m,int n,int M,int S){
         int t=threadIdx.x,r=t%64,h=t/64;
         // Invalid rows reuse the last valid input. Their output stores are masked.
@@ -61,9 +69,19 @@ template<int C> struct Stage {
         #pragma unroll
         for(int i=0;i<C/2;i++)
             __builtin_memcpy(&w[i],b[(n+r+i*64)*S+s].q+k*32+h*16,16);
+        if constexpr(C==1) {
+            if(t<64) __builtin_memcpy(&w[0],b[(n+t%32)*S+s].q+k*32+t/32*16,16);
+        }
     }
     __device__ void put(I4* l){
         int t=threadIdx.x;
+        if constexpr(C==1) {
+            if(t<64) {
+                int u=kv_slot(t);
+                l[slot(u)]=w[0]&0x0f0f0f0f;
+                l[slot(u+128)]=(w[0]>>4)&0x0f0f0f0f;
+            }
+        }
         l[slot(t)]=a[0];l[slot(t+128)]=a[1];
         #pragma unroll
         for(int i=0;i<C/2;i++){
@@ -72,18 +90,43 @@ template<int C> struct Stage {
         }
     }
 };
-template<int C,bool DB>
-__device__ __forceinline__ void gemm(const I4* x,const float2* meta,const Q4* w,float* y,int M,int N,int S){
-    constexpr int L=panel*(1+C/2);
+struct P4Segments { const Q4 *w[4]; float *y[4]; };
+template<int C,bool DB,bool PF=false,bool Group=false>
+__device__ __forceinline__ void gemm(const I4* x,const float2* meta,const Q4* w,float* y,int M,int N,int S,P4Segments seg={}){
+    constexpr int L=panel*(1+(C+1)/2);
     __shared__ I4 lds[DB?2:1][L];
     int t=threadIdx.x,l=t%16,halfLane=t/16%2;
     int mt=(M+63)/64,base=blockIdx.y*8,width=min(8,mt-base);
     if(blockIdx.x>=width*(N/(32*C)))return;
     int m=(base+blockIdx.x%width)*64,n=blockIdx.x/width*(32*C);
+    if constexpr(Group) {
+        int j=segment_column(n,N);
+        w=seg.w[j];
+        y=seg.y[j];
+    }
     int ar=t/64*32+l,br=t/32%2*C*16+l;
     float acc[2][C][8]{};
+    // Rotate raw headers and row metadata through registers, never through LDS.
+    struct Header { _Float16 d, dm; uint8_t sc[5]; };
+    Header next[C];
+    float2 rows[2];
+    auto ahead=[&](int s) {
+        #pragma unroll
+        for(int j=0;j<C;j++)
+            __builtin_memcpy(&next[j],&w[(n+br+j*16)*S+s],9);
+        #pragma unroll
+        for(int i=0;i<2;i++) rows[i]=meta[min(m+ar+i*16,M-1)*S+s];
+    };
+    if constexpr(PF) ahead(0);
     #pragma clang loop unroll(disable)
     for(int s=0;s<S;s++){
+        Header cur[C];
+        float2 current[2];
+        if constexpr(PF) {
+            #pragma unroll
+            for(int j=0;j<C;j++) cur[j]=next[j];
+            current[0]=rows[0]; current[1]=rows[1];
+        }
         I8 dot[2][C]{};
         Stage<C> stage;
         if(DB)stage.fetch(x,w,s,0,m,n,M,S);
@@ -97,6 +140,9 @@ __device__ __forceinline__ void gemm(const I4* x,const float2* meta,const Q4* w,
             // DB writes the next panel after p=0. The barrier also retires previous readers.
             if(!DB||k==0)stage.put(buf);
             __syncthreads();
+            if constexpr(PF) {
+                if(k==3) ahead(min(s+1,S-1));
+            }
             if(DB&&k<3)stage.fetch(x,w,s,k+1,m,n,M,S);
             #pragma unroll
             for(int p=0;p<4;p++){
@@ -117,12 +163,17 @@ __device__ __forceinline__ void gemm(const I4* x,const float2* meta,const Q4* w,
         #pragma unroll
         for(int j=0;j<C;j++){
             auto &b=w[(n+br+j*16)*S+s];
-            d[j]=float(b.d)*(b.s[0]&63);h[j]=float(b.dm)*(b.s[4]&63);
+            if constexpr(PF) {
+                d[j]=float(cur[j].d)*(cur[j].sc[0]&63);
+                h[j]=float(cur[j].dm)*(cur[j].sc[4]&63);
+            } else {
+                d[j]=float(b.d)*(b.s[0]&63);h[j]=float(b.dm)*(b.s[4]&63);
+            }
         }
         #pragma unroll
         for(int i=0;i<2;i++){
             int r=m+ar+i*16;
-            float2 f=r<M?meta[r*S+s]:make_float2(0,0);
+            float2 f=PF?current[i]:r<M?meta[r*S+s]:make_float2(0,0);
             #pragma unroll
             for(int z=0;z<8;z++){
                 float da=__shfl(f.x,z*2+halfLane,32),sum=__shfl(f.y,z*2+halfLane,32);
@@ -146,4 +197,14 @@ __device__ __forceinline__ void gemm(const I4* x,const float2* meta,const Q4* w,
 #define ENTRY(name,C,DB) extern "C" __global__ __launch_bounds__(128) void name( \
  const I4*x,const float2*a,const Q4*w,float*y,int M,int N,int S){gemm<C,DB>(x,a,w,y,M,N,S);}
 ENTRY(tile64x128_k64,4,false)
+ENTRY(p4_down64,2,false)
+ENTRY(p4_kv32,1,false)
+extern "C" __global__ __launch_bounds__(128) void p4_ahead(
+ const I4*x,const float2*a,const Q4*w,float*y,int M,int N,int S){
+    gemm<4,false,true>(x,a,w,y,M,N,S);
+}
+template<bool PF>
+__global__ __launch_bounds__(128) void p4_qgkv(const I4*x,const float2*a,P4Segments seg,int M){
+    gemm<4,false,PF,true>(x,a,nullptr,nullptr,M,8704,26,seg);
+}
 #endif

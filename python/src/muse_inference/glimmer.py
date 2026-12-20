@@ -724,11 +724,18 @@ def native_rocm_worker_environment(settings: Settings, base_env: dict[str, str] 
     env.setdefault("MUSE_FUSE_QGKV_PARTS", "2")
     env.setdefault("MUSE_LOGITS_DIRECT", "1")
     env.setdefault("MUSE_GPU_TOPK", "1")
-    env.setdefault("MUSE_SPEC_TREE", "1")
+    env.setdefault("MUSE_SPEC_TREE", "0" if env.get("MUSE_SPEC_REJ") == "1" else "1")
     env.setdefault("MUSE_SPEC_TREE_MAX_CHILDREN", "4")
     env.setdefault("MUSE_SPEC_TREE_MAX_DEPTH", "15")
     env.setdefault("MUSE_SPEC_TREE_TEMP", "1.5")
-    env.setdefault("MUSE_VISION_DEVICE", default_vision_device(settings.native_kv_storage))
+    env.setdefault("MUSE_PREFILL_FUSE_QGKV", "1")
+    env.setdefault("MUSE_FA_MODE", "1")
+    env.setdefault("MUSE_FA_MIN_KV", "16384")
+    env.setdefault("MUSE_FA_MASK_SKIP", "0")
+    vision = env.get("MUSE_VISION_DEVICE", default_vision_device(settings.native_kv_storage)).strip().lower()
+    if vision not in {"cpu", "gpu"}:
+        raise ValueError("MUSE_VISION_DEVICE must be cpu or gpu")
+    env["MUSE_VISION_DEVICE"] = vision
     env.setdefault("MUSE_LOG_TURNS", "1")
     return env
 

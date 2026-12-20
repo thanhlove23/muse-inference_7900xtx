@@ -37,17 +37,27 @@ src = g / "src/ggml-cuda"
 link = shlex.split(args.link.read_text())
 # CMake globs new CUDA sources on a configured patched tree. Replace its object once.
 link = [arg for arg in link if Path(arg).name != "muse_prefill.cu.o"]
+link = ["-Wl,--enable-new-dtags,-rpath,$ORIGIN" if "-rpath" in str(x) else x for x in link]
 link[0] = compiler
 link[link.index("-o") + 1] = out / "libggml-hip.so"
 stage = out / "units"
 stage.mkdir(exist_ok=True)
 for file in (root / "patches/ggml/muse_kernels").iterdir():
     (stage / file.name).write_bytes(file.read_bytes())
+# Patch 06 includes prefill fusion. Patch 08 creates private copies so
+# the original G2 instantiations and the r5 fallback use stock headers.
+fa = root / "patches/ggml/fa_kernels"
+for name in ("fattn-common.cuh", "fattn-mma-f16.cuh"):
+    if not (src / "private" / name).is_file():
+        p.error("Apply 08-fa-mode-1024.patch before building")
+if not (stage / "w4a8_k256.cuh").is_file():
+    p.error("Missing prefill kernel header")
 units = ["ggml-cuda", "mmq", "muse_prefill"]
 if not args.reuse_attention_mmvq:
     units.extend(["fattn", "mmvq", "norm"])
 for unit in units:
-    (stage / (unit + ".cu")).write_bytes((src / (unit + ".cu")).read_bytes())
+    if unit != "muse_prefill":
+        (stage / (unit + ".cu")).write_bytes((src / (unit + ".cu")).read_bytes())
     extra = ["-DMUSE_PAIR", "-DMUSE_ALU"] if unit == "mmq" else []
     obj = out / (unit + ".o")
     subprocess.run(
@@ -100,7 +110,42 @@ if not args.reuse_attention_mmvq and not any(
             check=True,
         )
         link.insert(link.index(out / "fattn.o") + 1, q4_1_obj)
-subprocess.run(link, cwd=args.link_dir or args.link.parent, check=True)
+link_dir = (args.link_dir or args.link.parent).resolve()
+# Compile the wrapper separately with fa_policy.h and the private WMMA headers.
+wrapper = out / "fa_wrapper.o"
+subprocess.run(
+    [compiler, *flags, "-I" + str(headers / "src"), "-I" + str(headers / "include"),
+     "-iquote", src, "-x", "hip", "-c", fa / "fattn.cu", "-o", wrapper],
+    cwd=stage, check=True,
+)
+(i,) = [i for i, x in enumerate(link) if Path(x).name in ("fattn.cu.o", "fattn.o")]
+entry = "_Z24ggml_cuda_flash_attn_extR25ggml_backend_cuda_contextP11ggml_tensor"
+fallback = out / "r5.o"
+subprocess.run(
+    ["objcopy", "--redefine-sym", entry + "=muse_r5_fattn", link_dir / link[i], fallback],
+    check=True,
+)
+link[i:i + 1] = [fallback, wrapper]
+symbols = subprocess.check_output(["nm", "--defined-only", wrapper], text=True)
+(token,) = [line.split()[-1] for line in symbols.splitlines() if "__hip_cuid_" in line]
+private = out / "private.map"
+private.write_text("{ local: *muse_skip*; " + token + "; };\n")
+link.append("-Wl,--version-script=" + str(private))
+
+# ROCm clang appends --disable-new-dtags after user flags. Keep its CRT
+# selection and change only the dynamic tag in the final host link.
+plan = subprocess.check_output(
+    [*link, "-fno-rtlib-add-rpath", "-###"], cwd=link_dir, stderr=subprocess.STDOUT, text=True
+)
+ld = [x.replace(r"\$ORIGIN", "$ORIGIN") for x in shlex.split(plan.splitlines()[-1])]
+if Path(ld[0]).name not in ("ld", "ld.lld", "ld.bfd", "clang-linker-wrapper") or (
+    Path(ld[ld.index("-o") + 1]) != out / "libggml-hip.so"
+):
+    p.error("Unexpected clang host link plan")
+subprocess.run(
+    ["--enable-new-dtags" if x == "--disable-new-dtags" else x for x in ld],
+    cwd=link_dir, check=True,
+)
 et = out / "executorch"
 cache = et / "extension/llm/cache"
 cache.mkdir(parents=True, exist_ok=True)

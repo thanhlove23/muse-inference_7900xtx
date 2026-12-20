@@ -6,6 +6,28 @@ Independent Linux x86-64 / ROCm 10.x fork of [Meta's `muse-inference`](https://g
 
 ---
 
+## r6 — Lossless prefill / 무손실 프리필
+
+In r6, `1b`-equivalent quality retains W4A8-K256 quantization error. Fusion and Flash Attention can change individual bits. Earlier RX 7900 XTX A/B results are shown below. Each gain was measured separately.
+
+r6의 `1b` 동등 품질에는 W4A8-K256 양자화 오차가 남으며, 연산 융합과 Flash Attention 적용 시 비트 단위 결과는 달라질 수 있습니다. 아래 수치는 RX 7900 XTX에서 각 기능을 따로 비교한 기존 A/B 결과입니다.
+
+| Feature / 기능 | Default and effect / 기본값과 효과 | Disable / 끄기 |
+|---|---|---|
+| Q+Gate+K+V | `MUSE_PREFILL_FUSE_QGKV=1` · One A8 quantization and one N=8704 grid, no weight copies / 가중치 복사 없이 양자화 1회와 그리드 1개 공유 · short / 단문 +6.7%, 11K +4.1%, 43.8K +3.3% | `MUSE_PREFILL_FUSE_QGKV=0` |
+| G2 Flash Attention | `MUSE_FA_MODE=1`, `MUSE_FA_MIN_KV=16384`, `MUSE_FA_MASK_SKIP=0` · Eligible shapes with Q ≥ 510 and KV ≥ 16384 / 조건을 충족하는 M=510 및 1024 포함 | `MUSE_FA_MODE=0` (r5 policy / r5 정책) |
+
+**Optional M=1024 / 선택 사항** — An additional 6.0–7.3% at 11K, 43.8K and 64K, with about 2.2 GiB minimum free VRAM at 262K. Check the stock PTN first, then create a separate file and select it as your model. Only token bounds change. Logit bounds and weights stay intact.
+
+11K·43.8K·64K에서 추가로 6.0–7.3% 빨라졌고, 262K에서 최소 여유 VRAM은 약 2.2 GiB였습니다. 원본 PTN을 확인한 뒤 새 파일을 만들어 모델로 지정하세요. 토큰 수 상한만 바뀌며 로짓 상한과 가중치는 유지됩니다.
+
+```bash
+python scripts/retarget_prefill_chunk.py --src model.ptn --chunk 1024 --dry-run
+python scripts/retarget_prefill_chunk.py --src model.ptn --dst out.ptn --chunk 1024
+```
+
+W4A4 was evaluated and excluded to preserve `1b` quality. / `1b` 품질을 유지하려고 W4A4는 평가 후 제외했습니다. KLD vs `1a` 기준 · `1b` 0.00154 nat, W4A4 Gate G64 0.00267 nat, G128 0.00376 nat.
+
 ## r5 — Decode performance / 디코드 성능
 
 The r5 wheel enables `super_c4_d15_t15` by default. Set any switch in the last column before starting `muse-inference serve` to disable that feature independently.
@@ -47,6 +69,8 @@ Runs / 측정 기록 · `super-stress-1797781911689841281`, `super-final-1797781
 ## English
 
 ### Highlights
+
+The `v3` figures at M=510 are historical baselines for r6.
 - **Zero-wrapper serving**: run `muse-inference serve` directly — no shell scripts or environment variables needed.
 - **262K context on 24 GiB VRAM**: single-session serving defaults to **262,144 context**, **FP16 Rolling KV** (local attention sliding-window crop + **GPU Mask v2**), **DFlash2 K15** (15 draft tokens / 16-row verification), **automatic lossless F32→BF16 DFlash2 compaction** (saves ~409 MiB VRAM on first `serve`, cached without modifying the HF snapshot), and **2 prefix cache snapshots** (~21.9–22.2 GiB VRAM).
 - **Custom RDNA3 (`gfx1100`) HIP kernels (`v3`, default ON)**:
@@ -83,6 +107,8 @@ muse-inference serve
 | 1024 | 64K decode *(experiment)* | — | **121.4 tok/s** | — |
 
 ### Prefill Mode Comparison (`0` vs `1a` vs `1b`) — Speed, VRAM & Quality
+
+The `v3` figures at M=510 are historical baselines for r6.
 
 The fork ships both **`1b` (`W4A8-K256`, default)** and **`1a` (`W4A16` via `hipBLASLt`)** prefill paths. Direct 30B model ABBA measurements on RX 7900 XTX 24 GiB (262K context, chunk 510):
 
@@ -125,6 +151,8 @@ MUSE_PREFILL_MODE=1a muse-inference serve
 ## 한국어
 
 ### 주요 특징
+
+M=510의 `v3` 수치는 r6 비교용 과거 기준값입니다.
 - **래퍼 없는 직접 실행**: 별도 셸 스크립트나 환경변수 설정 없이 `muse-inference serve` 한 줄로 모든 RDNA3 최적화가 기본 적용됩니다.
 - **24 GiB VRAM에서 262K 컨텍스트 + FP16 KV**: 단일 세션 기본값으로 **262,144 컨텍스트**, **FP16 Rolling KV** (로컬 어텐션 슬라이딩 윈도우 크롭 + **GPU Mask v2**), **DFlash2 K15** (드래프트 15토큰 / 16행 검증), **DFlash2 F32→BF16 무손실 자동 압축** (첫 `serve` 시 1회 변환·캐시하여 VRAM ~409 MiB 절감, 원본 HF 캐시 미변경), **프리픽스 캐시 2슬롯**을 사용합니다 (RX 7900 XTX 기준 약 21.9~22.2 GiB).
 - **RDNA3 (`gfx1100`) 전용 HIP 커널 (`v3`, 기본 ON)**:
@@ -153,6 +181,8 @@ muse-inference serve
 - **Chunk 1024 (실험, `v3` `1b:1`)**: 8K 프리필 `1,362 tok/s (+43.4%)`, 64K 프리필 `1,150 tok/s (+34.9%)`, 64K 디코드 `121.4 tok/s`.
 
 ### 프리필 모드 비교 (`0` vs `1a` vs `1b`) — 속도 · VRAM · 품질
+
+M=510의 `v3` 수치는 r6 비교용 과거 기준값입니다.
 
 포크에는 기본값 **`1b` (`W4A8-K256`)** 외에 W4A16 `hipBLASLt` 프리필 경로인 **`1a`** 도 포함되어 있습니다. 실제 30B 모델 RX 7900 XTX 24 GiB ABBA 실측 결과입니다 (262K 컨텍스트 · chunk 510):
 

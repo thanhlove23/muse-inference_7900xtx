@@ -6,6 +6,7 @@
 #define DEVICE_LIB
 #include "w4a8_k256.cuh"
 #include "muse_decode_w4a16_v3.cuh"
+#include "ggml-backend-impl.h"
 #include <mutex>
 #include <map>
 #include <unordered_map>
@@ -22,20 +23,34 @@ struct WeightKey {
     const void *data;
     int64_t k,n;
     ggml_backend_buffer_t buffer;
+    size_t size;
+    const void *context;
     bool operator==(const WeightKey &o) const {
-        return data==o.data && k==o.k && n==o.n && buffer==o.buffer;
+        return data==o.data && k==o.k && n==o.n && buffer==o.buffer &&
+               size==o.size && context==o.context;
     }
     struct Hash {
         size_t operator()(const WeightKey &a) const {
-            return (uintptr_t(a.data)>>4) ^ uintptr_t(a.buffer) ^ (size_t(a.k)<<16) ^ a.n;
+            return (uintptr_t(a.data)>>4) ^ uintptr_t(a.buffer) ^ (size_t(a.k)<<16) ^ a.n ^
+                   a.size ^ uintptr_t(a.context);
         }
     };
 };
+// One immutable model per worker. Clear before unloading weights or disable
+// caching for reloads, since the allocator can reuse every key field.
+std::mutex mutex;
+std::unordered_map<WeightKey,bool,WeightKey::Hash> cache;
+extern "C" __attribute__((visibility("hidden"))) void muse_uniform_cache_clear() {
+    std::lock_guard<std::mutex> lock(mutex);
+    cache.clear();
+}
 bool uniform(ggml_cuda_pool &pool, const ggml_tensor *w, hipStream_t stream, bool capturing) {
-    static std::mutex mutex;
-    static std::unordered_map<WeightKey,bool,WeightKey::Hash> cache;
-    WeightKey key{w->data,w->ne[0],w->ne[1],w->buffer};
-    bool stable=w->buffer && ggml_backend_buffer_get_usage(w->buffer)==GGML_BACKEND_BUFFER_USAGE_WEIGHTS;
+    const char *option=getenv("MUSE_UNIFORM_CACHE");
+    // ggml_backend_buffer_get_size returns buffer->size. Avoid a new ABI import.
+    WeightKey key{w->data,w->ne[0],w->ne[1],w->buffer,
+                  w->buffer ? w->buffer->size : 0, w->buffer ? w->buffer->context : nullptr};
+    bool stable=(!option || strcmp(option,"0")) && w->buffer &&
+                ggml_backend_buffer_get_usage(w->buffer)==GGML_BACKEND_BUFFER_USAGE_WEIGHTS;
     std::unique_lock<std::mutex> lock(mutex,std::defer_lock);
     if (stable) {
         lock.lock();
@@ -137,6 +152,25 @@ bool run_lt(ggml_backend_cuda_context &ctx, const uint4 *raw, const float *x, fl
 }
 }
 
+static void p4_tile(const I4 *x,const float2 *a,const Q4 *w,float *y,int m,int n,int k,hipStream_t stream) {
+    bool down=m>=64 && k==19968 && n==6656 && muse::tile_option("MUSE_PREFILL_DOWN_SPLIT");
+    bool kv=m>=64 && k==6656 && n==256 && muse::tile_option("MUSE_PREFILL_KV_TILE");
+    bool pf=m>=64 && muse::tile_option("MUSE_PREFILL_PREFETCH");
+    int tile=down?64:kv?32:128;
+    dim3 grid(8*(n/tile),(m+511)/512);
+    if(down) p4_down64<<<grid,128,0,stream>>>(x,a,w,y,m,n,k/256);
+    else if(kv) p4_kv32<<<grid,128,0,stream>>>(x,a,w,y,m,n,k/256);
+    else if(pf) p4_ahead<<<grid,128,0,stream>>>(x,a,w,y,m,n,k/256);
+    else tile64x128_k64<<<grid,128,0,stream>>>(x,a,w,y,m,n,k/256);
+    CUDA_CHECK(hipGetLastError());
+    if(down || kv || pf) {
+        static std::once_flag seen[3];
+        std::call_once(seen[down?0:kv?1:2],[&]{
+            fprintf(stderr,"[muse-prefill-fuse] %s=1 M=%d\n",down?"down":kv?"kv":"prefetch",m);
+        });
+    }
+}
+
 bool muse_run(ggml_backend_cuda_context &ctx,muse::Mode mode,const ggml_tensor *w,
               const float *x,float *out,int m,hipStream_t stream,muse::Decode d) {
     if ((uintptr_t(w->data)|uintptr_t(x)|uintptr_t(out))&15) return false;
@@ -229,9 +263,7 @@ bool muse_run(ggml_backend_cuda_context &ctx,muse::Mode mode,const ggml_tensor *
         ggml_cuda_pool_alloc<int8_t> q(ctx.pool(),m*k);
         ggml_cuda_pool_alloc<float2> meta(ctx.pool(),blocks);
         quantize_a8_k256<<<(blocks+3)/4,128,0,stream>>>(x,q.get(),meta.get(),blocks);
-        dim3 grid(8*(n/128),(m+511)/512);
-        tile64x128_k64<<<grid,128,0,stream>>>(reinterpret_cast<I4*>(q.get()),meta.get(),
-            static_cast<const Q4*>(w->data),out,m,n,k/256);
+        p4_tile(reinterpret_cast<I4*>(q.get()),meta.get(),static_cast<const Q4*>(w->data),out,m,n,k,stream);
     } else if (!run_lt(ctx,static_cast<const uint4*>(w->data),x,out,m,k,n,fast,stream)) return false;
     CUDA_CHECK(hipGetLastError());
     static std::once_flag once;
@@ -256,6 +288,27 @@ bool muse_launch_group(ggml_backend_cuda_context &ctx,ggml_tensor **nodes,bool g
     }
     auto x=nodes[0]->src[1];
     int m=x->ne[1],size=m*19968;
+    if(m>=64) {
+        ggml_cuda_pool_alloc<int8_t> q(pool,m*6656);
+        ggml_cuda_pool_alloc<float2> meta(pool,m*26);
+        quantize_a8_k256<<<(m*26+3)/4,128,0,stream>>>(static_cast<const float*>(x->data),q.get(),meta.get(),m*26);
+        CUDA_CHECK(hipGetLastError());
+        auto a=reinterpret_cast<const I4*>(q.get());
+        P4Segments group{};
+        for(int j=0;j<(glu?2:4);j++) {
+            group.w[j]=static_cast<const Q4*>(nodes[j]->src[0]->data);
+            group.y[j]=seg.dst[j];
+            if(glu) p4_tile(a,meta.get(),group.w[j],group.y[j],m,19968,6656,stream);
+        }
+        if(!glu) {
+            dim3 grid(8*68,(m+511)/512);
+            if(muse::tile_option("MUSE_PREFILL_PREFETCH"))
+                p4_qgkv<true><<<grid,128,0,stream>>>(a,meta.get(),group,m);
+            else p4_qgkv<false><<<grid,128,0,stream>>>(a,meta.get(),group,m);
+            CUDA_CHECK(hipGetLastError());
+        }
+        return true;
+    }
     bool correct=glu && muse::glu_mode()==1;
     ggml_cuda_pool_alloc<decode::H> h(pool,(correct?2:1)*26*256);
     ggml_cuda_pool_alloc<float> sums(pool,26*16),p(pool);

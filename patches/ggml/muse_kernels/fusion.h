@@ -54,7 +54,7 @@ bool match(ggml_cgraph *g,int i,bool glu,bool fusion,Device device,Uses uses) {
     if(fusion || i<0 || i+(glu?3:4)>g->n_nodes) return false;
     auto a=g->nodes+i;
     auto x=a[0]->src[1];
-    if(!x || x->ne[1]<5 || x->ne[1]>16) return false;
+    if(!x || x->ne[1]<5 || (x->ne[1]>16 && !prefill_group(glu,x->ne[1]))) return false;
     const ggml_tensor *list[10]={x};
     int len=1;
     for(int j=0;j<count;j++) {
