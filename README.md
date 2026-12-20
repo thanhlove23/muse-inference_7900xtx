@@ -43,11 +43,37 @@ muse-inference serve
 | 1024 | 64K prefill *(experiment)* | — | **1,150 tok/s** | **+34.9%** |
 | 1024 | 64K decode *(experiment)* | — | **121.4 tok/s** | — |
 
+### Prefill Mode Comparison (`0` vs `1a` vs `1b`) — Speed, VRAM & Quality
+
+The fork ships both **`1b` (`W4A8-K256`, default)** and **`1a` (`W4A16` via `hipBLASLt`)** prefill paths. Direct 30B model ABBA measurements on RX 7900 XTX 24 GiB:
+
+| Config | Metric | Baseline (`0`) | `1a` (`hipBLASLt` W4A16) | `1b` (`W4A8-K256`, default) |
+|---|---|---:|---:|---:|
+| 262K · chunk 510 | 8K prefill | 959.6 tok/s | 1,141.8 tok/s (+19.0%) | **1,276.3 tok/s (+33.0%)** |
+| 262K · chunk 510 | Short prompt (~180–200 tok) | 670–751 tok/s | 664–695 tok/s | **887–931 tok/s** |
+| 262K · chunk 510 | Peak VRAM | 22,199 MiB | 23,002 MiB (+803 MiB) | **22,187 MiB (−12 MiB)** |
+| 131K · chunk 2048 | 8K prefill | 1,032.2 tok/s | 1,294.9 tok/s (+25.5%) | **1,408.3 tok/s (+36.4%)** |
+| 131K · chunk 2048 | Short prompt (~180–200 tok) | 646–730 tok/s | 655–681 tok/s | **864–915 tok/s** |
+| 131K · chunk 2048 | Peak VRAM | 21,496 MiB | 22,323 MiB (+827 MiB) | **21,487 MiB (−9 MiB)** |
+
+**Prefill quality comparison** (249 forced-decoding steps across 4 prompts: `ko 8K`, `code 4.4K`, `en 4.3K`, `long32k 33K`, using `1a` W4A16 as reference):
+
+| Comparison | Top-1 Agreement | Mean KLD | Median KLD |
+|---|---:|---:|---:|
+| `1a` (W4A16) vs `0` (baseline MMQ) | 247 / 249 (99.20%) | `0.00113 nat` | `5.9e-7 nat` |
+| **`1a` (W4A16) vs `1b` (W4A8-K256)** | **248 / 249 (99.60%)** | **`0.00154 nat`** | **`8.6e-7 nat`** |
+
+To force the W4A16 `hipBLASLt` prefill path (requires ~+815 MiB extra VRAM at 262K for FP16 dequant buffers/workspace; can be combined with `v3` decode):
+
+```bash
+MUSE_PREFILL_MODE=1a muse-inference serve
+```
+
 ### Optional Environment Overrides
 
 | Variable | Default | Options |
 |---|---|---|
-| `MUSE_PREFILL_MODE` | `1b` (`W4A8-K256`) | `0` / `base` (baseline), `1a` (hipBLASLt) |
+| `MUSE_PREFILL_MODE` | `1b` (`W4A8-K256`) | `0` / `base` (baseline), `1a` (`hipBLASLt` W4A16, ~+815 MiB VRAM) |
 | `MUSE_DECODE_W4A16` | `1` (full `v3`) | `0` (off), `2` (hybrid) |
 | `MUSE_LOCAL_ROLLING_KV` | `1` (`concurrency=1`) | `0` (off; single-session only) |
 | `MUSE_COMPACT_DFLASH_BF16` | `1` (auto lossless BF16) | `0` (use raw F32 `dflash2.ptn`) |
@@ -81,8 +107,34 @@ muse-inference serve
 
 ### 실측 성능 (RX 7900 XTX 24 GiB · 262K 컨텍스트 · ABBA)
 
-- **Chunk 510 (기본)**: 8K 프리필 `949 → 1,273 tok/s (+34.1%)`, 검증 지연 `−9.1~−9.8%`, JSON 디코드 `173 → 203 tok/s (+17.3%)`, 한국어 디코드 `60 → 70 tok/s (+17.1%)`, VRAM `−15 MiB`.
-- **Chunk 1024 (실험)**: 8K 프리필 `1,362 tok/s (+43.4%)`, 64K 프리필 `1,150 tok/s (+34.9%)`, 64K 디코드 `121.4 tok/s`.
+- **Chunk 510 (기본, `v3` `1b:1`)**: 8K 프리필 `949 → 1,273 tok/s (+34.1%)`, 검증 지연 `−9.1~−9.8%`, JSON 디코드 `173 → 203 tok/s (+17.3%)`, 한국어 디코드 `60 → 70 tok/s (+17.1%)`, VRAM `−15 MiB`.
+- **Chunk 1024 (실험, `v3` `1b:1`)**: 8K 프리필 `1,362 tok/s (+43.4%)`, 64K 프리필 `1,150 tok/s (+34.9%)`, 64K 디코드 `121.4 tok/s`.
+
+### 프리필 모드 비교 (`0` vs `1a` vs `1b`) — 속도 · VRAM · 품질
+
+포크에는 기본값 **`1b` (`W4A8-K256`)** 외에 W4A16 `hipBLASLt` 프리필 경로인 **`1a`** 도 포함되어 있습니다. 실제 30B 모델 RX 7900 XTX 24 GiB ABBA 실측 결과입니다.
+
+| 설정 | 항목 | 기준 (`0`) | `1a` (`hipBLASLt` W4A16) | `1b` (`W4A8-K256`, 기본) |
+|---|---|---:|---:|---:|
+| 262K · chunk 510 | 8K 프리필 | 959.6 tok/s | 1,141.8 tok/s (+19.0%) | **1,276.3 tok/s (+33.0%)** |
+| 262K · chunk 510 | 짧은 프롬프트 (~180~200 tok) | 670~751 tok/s | 664~695 tok/s | **887~931 tok/s** |
+| 262K · chunk 510 | VRAM 피크 | 22,199 MiB | 23,002 MiB (+803 MiB) | **22,187 MiB (−12 MiB)** |
+| 131K · chunk 2048 | 8K 프리필 | 1,032.2 tok/s | 1,294.9 tok/s (+25.5%) | **1,408.3 tok/s (+36.4%)** |
+| 131K · chunk 2048 | 짧은 프롬프트 (~180~200 tok) | 646~730 tok/s | 655~681 tok/s | **864~915 tok/s** |
+| 131K · chunk 2048 | VRAM 피크 | 21,496 MiB | 22,323 MiB (+827 MiB) | **21,487 MiB (−9 MiB)** |
+
+**품질(KLD · Top-1) 비교** (`ko 8K` · `code 4.4K` · `en 4.3K` · `long32k 33K`, 총 249스텝, `1a` W4A16 기준):
+
+| 비교 | Top-1 일치율 | Mean KLD | Median KLD |
+|---|---:|---:|---:|
+| `1a` (W4A16) vs `0` (기존 MMQ) | 247 / 249 (99.20%) | `0.00113 nat` | `5.9e-7 nat` |
+| **`1a` (W4A16) vs `1b` (W4A8-K256)** | **248 / 249 (99.60%)** | **`0.00154 nat`** | **`8.6e-7 nat`** |
+
+`1a` (W4A16 `hipBLASLt`) 프리필 모드로 실행하려면 아래처럼 지정하세요 (262K 기준 FP16 역양자화 버퍼·워크스페이스 때문에 VRAM 약 +815 MiB 추가 사용, `v3` 디코드와 함께 사용 가능):
+
+```bash
+MUSE_PREFILL_MODE=1a muse-inference serve
+```
 
 ---
 
