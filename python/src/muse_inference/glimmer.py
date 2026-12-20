@@ -707,6 +707,12 @@ def native_rocm_worker_environment(settings: Settings, base_env: dict[str, str] 
         env.setdefault("MUSE_EXPERIMENT_SWA_SLICE", "1")
         env.setdefault("MUSE_EXPERIMENT_GPU_MASK", "1")
     env.setdefault("GGML_HIP_RMSNORM_VEC_FIX", "0")
+    # ROCm 10.0 hipGraphExec churn leaks 208-236 KiB /dev/dri mappings (~3.3 MiB/1K tok).
+    # graph.cuh checks getenv() != nullptr, so explicit "0" removes the key to re-enable.
+    if env.get("GGML_CUDA_DISABLE_GRAPHS") == "0":
+        env.pop("GGML_CUDA_DISABLE_GRAPHS", None)
+    else:
+        env.setdefault("GGML_CUDA_DISABLE_GRAPHS", "1")
     env.setdefault("MUSE_PREFILL_MODE", "1b")
     env.setdefault("MUSE_DECODE_W4A16", "1")
     env.setdefault("MUSE_VISION_DEVICE", default_vision_device(settings.native_kv_storage))

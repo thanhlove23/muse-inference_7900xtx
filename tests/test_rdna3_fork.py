@@ -64,9 +64,14 @@ def test_defaults(monkeypatch):
     )
     env = glimmer.native_rocm_worker_environment(s, {"LD_LIBRARY_PATH": "/existing"})
     assert expected.items() <= env.items()
+    assert env["GGML_CUDA_DISABLE_GRAPHS"] == "1"
     assert env["LD_LIBRARY_PATH"] == f"{glimmer.native_dir()}:/rocm/lib:/existing"
     custom = {k: "0" if v != "0" else "1" for k, v in expected.items()}
     assert custom.items() <= glimmer.native_rocm_worker_environment(s, custom).items()
+    assert "GGML_CUDA_DISABLE_GRAPHS" not in glimmer.native_rocm_worker_environment(
+        s, {"GGML_CUDA_DISABLE_GRAPHS": "0"}
+    )
+    assert glimmer.native_rocm_worker_environment(s, {"GGML_CUDA_DISABLE_GRAPHS": "1"})["GGML_CUDA_DISABLE_GRAPHS"] == "1"
     # Q4_1 KV frees ~2 GiB VRAM, so vision defaults to GPU unless explicitly overridden
     s_q4 = load_settings({"native_kv_storage": "q4_1"})
     assert glimmer.native_rocm_worker_environment(s_q4, {})["MUSE_VISION_DEVICE"] == "gpu"
