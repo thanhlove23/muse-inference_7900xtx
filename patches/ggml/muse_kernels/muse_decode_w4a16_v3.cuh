@@ -119,12 +119,18 @@ __global__ void reduce_parts(const float4 *p,float4 *y,size_t vectors,int parts)
 #undef HD
 #define DEV __device__ __forceinline__
 #define ORDER() do {asm volatile("" ::: "memory"); __builtin_amdgcn_sched_barrier(0);} while(0)
+template<bool NT>
+DEV Q read_weight(const Q *p){
+    if constexpr(NT) return __builtin_nontemporal_load(p);
+    return *p;
+}
+template<bool NT=false>
 DEV Row load_16rows_coal(const Block *w,int n,int B,int b,int l){
     Row x{};
     #pragma unroll
     for(int i=0;i<4;i++)
-        x.q[i]=reinterpret_cast<const Q*>(w[size_t(n+4*i+l/8)*B+b].q)[l%8];
-    x.hdr=*reinterpret_cast<const Q*>(&w[size_t(n+l%16)*B+b]);
+        x.q[i]=read_weight<NT>(reinterpret_cast<const Q*>(w[size_t(n+4*i+l/8)*B+b].q)+l%8);
+    x.hdr=read_weight<NT>(reinterpret_cast<const Q*>(&w[size_t(n+l%16)*B+b]));
     return x;
 }
 DEV Row transpose(Row x,Q *buf,int l){
@@ -152,15 +158,15 @@ DEV H broadcast_h(H h,int half,int lane){
     return __builtin_bit_cast(H,u);
 }
 #define ARGS const H *__restrict__ a,const float *__restrict__ s,const Block *__restrict__ w,float *y,int M,int N,int B
-template<int T,bool paired=false>
+template<int T,bool paired=false,bool NT=false>
 DEV void compute(ARGS){
     __shared__ Q buf[4][128];
     int l=threadIdx.x%32,wave=threadIdx.x/32,n=base_row(blockIdx.x,wave,T);
     if(n>=N) return;
     int start=B*blockIdx.z/gridDim.z,end=B*(blockIdx.z+1)/gridDim.z;
     F out[T]={};
-    Row cur=load_16rows_coal(w,n,B,start,l),other{};
-    if constexpr(paired) other=load_16rows_coal(w,n+16,B,start,l);
+    Row cur=load_16rows_coal<NT>(w,n,B,start,l),other{};
+    if constexpr(paired) other=load_16rows_coal<NT>(w,n+16,B,start,l);
     #pragma unroll 1
     for(int b=start;b<end;b++){
         int next=b+1<end?b+1:b;
@@ -174,8 +180,8 @@ DEV void compute(ARGS){
             if constexpr(paired) z=transpose(other,buf[wave],l);
             ORDER();
             bool mid=!paired && j+1<T;
-            cur=load_16rows_coal(w,n+(mid?16:0),B,mid?b:next,l);
-            if constexpr(paired) other=load_16rows_coal(w,n+16,B,next,l);
+            cur=load_16rows_coal<NT>(w,n+(mid?16:0),B,mid?b:next,l);
+            if constexpr(paired) other=load_16rows_coal<NT>(w,n+16,B,next,l);
             ORDER();
             F g={},f={};
             int lane=l%16; if constexpr(T==2 && !paired) asm volatile("" : "+v"(lane));
@@ -199,7 +205,77 @@ DEV void compute(ARGS){
 #define KERNEL(name,...) __global__ __launch_bounds__(128) void name(ARGS){compute<__VA_ARGS__>(a,s,w,y,M,N,B);}
 KERNEL(wmma_v3_coal_n64,1)
 KERNEL(wmma_v3_coal_n128,2,true)
+KERNEL(wmma_v4_nt,1,false,true)
 #undef KERNEL
+
+// Each wave transposes its own 16 rows. Bound A live ranges to four K tiles.
+// Direct mode reads the same FP32 token in both halfwaves, including its sum.
+template<bool Direct>
+DEV void lean(ARGS,const float *x){
+    __shared__ Q buf[Direct?1:2][128];
+    int wave=threadIdx.x/32,l=threadIdx.x%32,r=l%16;
+    int n=blockIdx.x*(Direct?16:32)+16*wave;
+    Row cur=load_16rows_coal(w,n,B,0,l);
+    F out={};
+    #pragma unroll 1
+    for(int b=0;b<B;b++){
+        Row row=transpose(cur,buf[wave],l);
+        ORDER();
+        if constexpr(Direct) cur=load_16rows_coal(w,n,B,b+1<B?b+1:b,l);
+        F g={},sums={};
+        float sum=0;
+        H ah[2];
+        #pragma unroll
+        for(int t=0;t<16;t++){
+            H h={};
+            if constexpr(Direct){
+                if(r<M){
+                    #pragma unroll
+                    for(int i=0;i<4;i++){
+                        A4 v=reinterpret_cast<const A4*>(x)[(r*B+b)*64+t*4+i];
+                        H4 u=__builtin_convertvector(v,H4);
+                        #pragma unroll
+                        for(int j=0;j<4;j++) h[4*i+j]=u[j];
+                    }
+                }
+                #pragma unroll
+                for(int j=0;j<16;j++) sum+=float(h[j]);
+            } else {
+                if(t%4==0){
+                    #pragma unroll
+                    for(int i=0;i<2;i++) ah[i]=a[(b*16+r)*16+t+2*i+l/16];
+                    ORDER();
+                    // Issue next W after the final A loads, before four WMMAs.
+                    if(t==12){
+                        sums=reinterpret_cast<const F*>(s)[2*b+l/16];
+                        ORDER();
+                        cur=load_16rows_coal(w,n,B,b+1<B?b+1:b,l);
+                        ORDER();
+                    }
+                }
+                h=broadcast_h(ah[t/2%2],t%2,r);
+            }
+            g=__builtin_amdgcn_wmma_f32_16x16x16_f16_w32(h,weight(row,t),g);
+            if(t%4==3) ORDER();
+        }
+        if constexpr(Direct){
+            #pragma unroll
+            for(int i=0;i<8;i++) sums[i]=__shfl(sum,token(l,i));
+        }
+        apply(out,row.c,g,sums);
+    }
+    #pragma unroll
+    for(int i=0;i<8;i++){
+        int m=token(l,i);
+        if(m<M) y[m*N+n+r]=out[i];
+    }
+}
+__global__ __launch_bounds__(64) void wmma_v4_n32(ARGS){
+    lean<false>(a,s,w,y,M,N,B,nullptr);
+}
+__global__ __launch_bounds__(32) void wmma_v4_direct(const float *x,const Block *w,float *y,int M,int N,int B){
+    lean<true>(nullptr,nullptr,w,y,M,N,B,x);
+}
 #undef ARGS
 #undef ORDER
 #undef DEV
@@ -258,5 +334,131 @@ __global__ __launch_bounds__(256) void kv256_w4a16_single(
         for(int i=0;i<8;i++) y+=partial[i][m][r];
         out[m*256+n+r]=y;
     }
+}
+}
+
+namespace decode {
+#define DEV __device__ __forceinline__
+#define ORDER() do {asm volatile("" ::: "memory"); __builtin_amdgcn_sched_barrier(0);} while(0)
+__global__ void pack_a_corrected(const float *a,H *h,float *s,int M,int B) {
+    int t=blockIdx.x*128+threadIdx.x,b=t/128,m=t/8%16,l=t%8;
+    float sum=0;
+    #pragma unroll
+    for(int j=0;j<2;j++){
+        int k=local_k(false,l,16*j)/16;
+        #pragma unroll
+        for(int i=0;i<4;i++){
+            A4 x={};
+            if(m<M) x=reinterpret_cast<const A4*>(a)[(size_t(m)*B+b)*64+k*4+i];
+            H4 v=__builtin_convertvector(x,H4);
+            reinterpret_cast<H4*>(h)[(size_t(b)*16+m)*64+k*4+i]=v;
+            {
+                A4 delta=(x-__builtin_convertvector(v,A4))*4096.f;
+                reinterpret_cast<H4*>(h+B*256)[(size_t(b)*16+m)*64+k*4+i]=__builtin_convertvector(delta,H4);
+            }
+            #pragma unroll
+            for(int r=0;r<4;r++) sum+=x[r];
+        }
+    }
+    for(int i=4;i;i/=2) sum+=__shfl_xor(sum,i,8);
+    if(!l) s[b*16+(m%2)*8+m/2]=sum;
+}
+// N64 only. Keep returns the wave fragment for the P1 epilogue.
+// Correct adds the scaled FP16 rounding residual before Q4_K dequantization.
+template<bool Keep=false,bool Correct=false>
+DEV F fused_compute(const H *a,const float *s,const Block *w,float *y,int M,int N,int B,int tile=blockIdx.x){
+    __shared__ Q buf[4][128];
+    int l=threadIdx.x%32,wave=threadIdx.x/32,n=base_row(tile,wave,1);
+    int start=B*blockIdx.z/gridDim.z,end=B*(blockIdx.z+1)/gridDim.z;
+    F out={};
+    Row cur=load_16rows_coal(w,n,B,start,l);
+    #pragma unroll 1
+    for(int b=start;b<end;b++){
+        F sums=reinterpret_cast<const F*>(s)[2*b+l/16];
+        H ah[8];
+        #pragma unroll
+        for(int i=0;i<8;i++) ah[i]=a[(b*16+l%16)*16+2*i+l/16];
+        Row x=transpose(cur,buf[wave],l);
+        ORDER();
+        cur=load_16rows_coal(w,n,B,b+1<end?b+1:b,l);
+        ORDER();
+        F g={};
+        #pragma unroll
+        for(int t=0;t<16;t++){
+            H h=broadcast_h(ah[t/2],t%2,l%16);
+            g=__builtin_amdgcn_wmma_f32_16x16x16_f16_w32(h,weight(x,t),g);
+        }
+        if constexpr(Correct) {
+            F residual={};
+            #pragma unroll
+            for(int t=0;t<16;t++) {
+                H h=a[B*256+(b*16+l%16)*16+t];
+                residual=__builtin_amdgcn_wmma_f32_16x16x16_f16_w32(h,weight(x,t),residual);
+            }
+            g+=residual*(1.f/4096);
+        }
+        apply(out,x.c,g,sums);
+        ORDER();
+    }
+    if constexpr(Keep) return out;
+    #pragma unroll
+    for(int i=0;i<8;i++){
+        int m=token(l,i);
+        if(m<M) y[size_t(blockIdx.z*M+m)*N+n+l%16]=out[i];
+    }
+    return {};
+}
+#undef DEV
+#undef ORDER
+struct Segments {
+    const Block *w[4];
+    float *dst[4];
+};
+__device__ inline float swiglu(float g,float u) {
+    return (g/(1.0f+expf(-g)))*u;
+}
+__global__ __launch_bounds__(128) void wmma_glu_corrected(const H *a,const float *s,const Block *w,float *p,int m) {
+    fused_compute<false,true>(a,s,w,p,m,19968,26);
+}
+template<bool Correct>
+__global__ __launch_bounds__(128) void wmma_glu_direct(const H *a,const float *s,
+        const Block *gate,const Block *up,float *dst,int M) {
+    F g=fused_compute<true,Correct>(a,s,gate,nullptr,M,19968,26);
+    F u=fused_compute<true,Correct>(a,s,up,nullptr,M,19968,26);
+    int l=threadIdx.x%32,n=blockIdx.x*64+threadIdx.x/32*16+l%16;
+    #pragma unroll
+    for(int i=0;i<8;i++) {
+        int m=token(l,i);
+        if(m<M) dst[m*19968+n]=swiglu(g[i],u[i]);
+    }
+}
+__global__ void reduce_parts_glu(const float *p,float *dst,int size,int parts) {
+    int i=blockIdx.x*256+threadIdx.x;
+    if(i>=size) return;
+    float g=p[i],u=p[size*parts+i];
+    for(int z=1;z<parts;z++) {
+        g+=p[z*size+i];
+        u+=p[(z+parts)*size+i];
+    }
+    dst[i]=swiglu(g,u);
+}
+// Segment-major [segment][part][token][local row].
+__global__ __launch_bounds__(128) void wmma_v3_qgkv(const H *a,const float *s,Segments seg,float *p,int M) {
+    int t=blockIdx.x;
+    int j=(t>=64)+(t>=128)+(t>=132);
+    int base=j<2?64*j:128+4*(j-2);
+    float *y=p?p+base*64*M*gridDim.z:seg.dst[j];
+    fused_compute<>(a,s,seg.w[j],y,M,j<2?4096:256,26,t-base);
+}
+__global__ void reduce_parts_qgkv(Segments seg,const float *p,int M,int parts) {
+    int i=blockIdx.x*256+threadIdx.x;
+    int j=(i>=4096*M)+(i>=8192*M)+(i>=8448*M);
+    int base=(j<2?4096*j:8192+256*(j-2))*M;
+    int size=(j<2?4096:256)*M;
+    i-=base;
+    p+=base*parts+i;
+    float v=*p;
+    for(int z=1;z<parts;z++) v+=p[z*size];
+    seg.dst[j][i]=v;
 }
 }

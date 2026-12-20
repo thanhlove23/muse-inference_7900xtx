@@ -18,6 +18,7 @@ parser.add_argument("--worker", required=True, type=Path)
 parser.add_argument("--native", required=True, type=Path)
 parser.add_argument("--notices", required=True, type=Path)
 parser.add_argument("--mask", type=Path, default=root / "build/libmuse_mask.so")
+parser.add_argument("--topk", type=Path, default=root / "build/libmuse_topk.so")
 args = parser.parse_args()
 project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
 rocm = runpy.run_path(str(root / "packaging/rocm.py"))
@@ -67,6 +68,7 @@ native.update(
     {
         "libggml-hip.so": root / "build/libggml-hip.so",
         "libmuse_mask.so": args.mask,
+        "libmuse_topk.so": args.topk,
         "muse_glimmer_batching_worker": args.worker,
     }
 )

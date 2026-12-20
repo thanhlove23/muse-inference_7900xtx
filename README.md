@@ -6,6 +6,44 @@ Independent Linux x86-64 / ROCm 10.x fork of [Meta's `muse-inference`](https://g
 
 ---
 
+## r5 — Decode performance / 디코드 성능
+
+The r5 wheel enables `super_c4_d15_t15` by default. Set any switch in the last column before starting `muse-inference serve` to disable that feature independently.
+
+r5 휠은 기본으로 `super_c4_d15_t15`를 사용합니다. 원하는 기능만 끄려면 `MUSE_SPEC_TREE=0 muse-inference serve`처럼 마지막 열의 환경변수를 지정하세요.
+
+| Feature / 기능 | Default / 기본값 | Disable / 끄기 |
+|---|---|---|
+| GLU fusion / GLU 연산 결합 | `MUSE_FUSE_GLU=2` · `MUSE_FUSE_GLU_PARTS=2` | `MUSE_FUSE_GLU=0` |
+| QGKV fusion / QGKV 연산 결합 | `MUSE_FUSE_QGKV=1` · `MUSE_FUSE_QGKV_PARTS=2` | `MUSE_FUSE_QGKV=0` |
+| Direct logits / 로짓 직접 접근 | `MUSE_LOGITS_DIRECT=1` | `MUSE_LOGITS_DIRECT=0` |
+| GPU top-k / GPU 상위 k개 선택 | `MUSE_GPU_TOPK=1` | `MUSE_GPU_TOPK=0` |
+| Speculative tree / 추측 디코딩 트리 | `MUSE_SPEC_TREE=1` · `MUSE_SPEC_TREE_MAX_CHILDREN=4` · `MUSE_SPEC_TREE_MAX_DEPTH=15` · `MUSE_SPEC_TREE_TEMP=1.5` | `MUSE_SPEC_TREE=0` |
+
+**RX 7900 XTX · `r4_ref` → r5 · `prefix_cache_entries=2`**
+
+Short prompts used `--repeat 3`. The sampled run used `T=1.0`, `top_p=0.95`, `top_k=64`.
+
+짧은 프롬프트는 3회 반복했습니다. 샘플링 온도(1.0)와 트리 온도(1.5)는 별도 설정입니다.
+
+| Workload / 작업 | tok/s | Gain / 향상 | ms/verify | tokens/verify |
+|---|---:|---:|---:|---:|
+| think_c · greedy | 65.98 → **82.64** | +25.2% | 51.73 → 49.17 | 3.413 → 4.063 |
+| code · greedy | 53.56 → **74.52** | +39.1% | 51.40 → 49.08 | 2.753 → 3.657 |
+| easy JSON · greedy | 152.06 → **193.65** | +27.4% | 52.61 → 48.96 | 8.000 → 9.481 |
+| think_c · sampled | 65.85 → **72.53** | +10.1% | 51.83 → 49.71 | — → 3.606 |
+| 11,072 tokens | 125.69 → **156.13** | +24.2% | 55.05 → 51.24 | 6.919 → 8.000 |
+| 43,802 tokens | 107.03 → **133.59** | +24.8% | 59.80 → 56.36 | 6.400 → 7.529 |
+
+Both long prompts recovered the needle after rolling KV wrap-around (`diff=None`). All five multi-turn cache checks passed, including hits and eviction. VRAM stayed at 22,058.2–22,058.7 MiB.
+
+두 장문 모두 롤링 KV가 순환한 뒤에도 삽입한 정보를 정확히 회수했습니다. 캐시 적중과 교체를 포함한 멀티턴 5회 모두 성공했고 VRAM 사용량은 거의 일정했습니다.
+
+With the tree disabled / 트리를 끈 `fuse_t2` (`diff=None`) · 47.45–48.19 ms/verify (short), 50.20 (11K), 54.68 (43.8K). Sampled `think_c` / 샘플링 속도 63.24 → 72.53 tok/s (+14.7%).
+GPU top-k recorded 1,339 hits (671 at k=1, 668 at k=64), 17.31 GB saved and zero errors / GPU top-k 적중 1,339회, 전송량 17.31 GB 절감, 오류 0건.
+
+Runs / 측정 기록 · `super-stress-1797781911689841281`, `super-final-1797781574115154348`
+
 ## English
 
 ### Highlights

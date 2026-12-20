@@ -1,0 +1,71 @@
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -4524,6 +4524,34 @@
+ }
+ 
+ // try and fuse nodes and return the number of nodes to skip
++#include "fusion.h"
++bool muse_launch_group(ggml_backend_cuda_context &,ggml_tensor **,bool,int);
++static int muse_try_group(ggml_backend_cuda_context *ctx,ggml_cgraph *graph,int i) {
++    auto t=graph->nodes[i];
++    bool glu=t->ne[0]==19968;
++    if(!muse::fusion_enabled(glu) || (!glu && t->ne[0]!=4096 && t->ne[0]!=256) ||
++       t->ne[1]<5 || t->ne[1]>16 || !t->src[1] || t->src[1]->ne[0]!=6656 ||
++       ggml_cuda_info().devices[ctx->device].cc!=GGML_CUDA_CC_RDNA3 ||
++       !ctx->stream_context().concurrent_events.empty()) return 0;
++    static const auto d=muse::decode_config(getenv("MUSE_DECODE_W4A16"),
++        getenv("MUSE_DECODE_W4A16_MIN_M"),getenv("MUSE_DECODE_W4A16_MAX_M"),
++        getenv("MUSE_DECODE_W4A16_MIN_N"),getenv("MUSE_DECODE_W4A16_PARTS"));
++    if(d.mode!=muse::DecodeMode::Full || t->ne[1]<d.min_m || t->ne[1]>d.max_m ||
++       d.min_n>(glu?19968:4096)) return 0;
++    auto device=[&](const ggml_tensor *v) {
++        return v->buffer && v->buffer->buft==ggml_backend_cuda_buffer_type(ctx->device);
++    };
++    bool ok=muse::match(graph,i,glu,false,device,[&](int j){return ggml_node_get_use_count(graph,j);});
++    int p=muse::fusion_parts(glu);
++    bool ran=ok && muse_launch_group(*ctx,graph->nodes+i,glu,p);
++    static std::once_flag logs[2][2];
++    std::call_once(logs[glu][ran],[&] {
++        fprintf(stderr,"[muse-fuse] %s=%d parts=%d M=%lld %s\n",glu?"glu":"qgkv",
++            ran ? (glu ? int(muse::glu_mode()) : 1) : 0,p,(long long)t->ne[1],ran?"matched":ok?"uniform check failed":"graph or buffer mismatch");
++    });
++    return ran?(glu?2:3):0;
++}
++
+ static int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
+ 
+     if (ggml_cuda_fusion_disabled()) {
+@@ -4532,6 +4560,9 @@
+ 
+     ggml_tensor * node = cgraph->nodes[i];
+ 
++    if (node->op == GGML_OP_MUL_MAT) {
++        if (int skip=muse_try_group(cuda_ctx,cgraph,i)) return skip;
++    }
+     if (node->op == GGML_OP_MUL_MAT_ID && cuda_ctx->stream_context().concurrent_events.empty() &&
+             ggml_cuda_match_shared_expert(cgraph, i, i + 3) &&
+             ggml_cuda_should_fuse_mul_mat_vec_q(cgraph->nodes[i + 2]->src[1])) {
+@@ -5723,6 +5754,23 @@
+     };
+ 
+     if (!disable_fusion) {
++        if ((muse::fusion_enabled(false) || muse::fusion_enabled(true)) &&
++            ggml_cuda_info().devices[cuda_ctx->device].cc==GGML_CUDA_CC_RDNA3) {
++            for(int i=0;i+2<cgraph->n_nodes;i++) {
++                auto a=cgraph->nodes+i;
++                if(a[0]->op!=GGML_OP_MUL_MAT || a[0]->ne[1]<5 || a[0]->ne[1]>16) continue;
++                if(muse::fusion_enabled(false) && muse::group_attention(cgraph,i,[](auto w){
++                    return w->buffer && w->data && !(uintptr_t(w->data)&15) &&
++                        ggml_backend_buffer_get_usage(w->buffer)==GGML_BACKEND_BUFFER_USAGE_WEIGHTS;
++                })) {
++                    i+=3;
++                } else if(muse::fusion_enabled(true) && a[2]->op==GGML_OP_GLU &&
++                          muse::projection(a[0],a[0]->src[1],19968) &&
++                          muse::projection(a[1],a[0]->src[1],19968)) {
++                    add_alloc_deps(i,i+2);
++                }
++            }
++        }
+         // add alloc deps for performance positive fusions. This may increase the overall compute buffer size.
+         // TODO: consolidate fusion paths in graph_optimize and graph_compute
+         ggml_cuda_set_device(cuda_ctx->device);

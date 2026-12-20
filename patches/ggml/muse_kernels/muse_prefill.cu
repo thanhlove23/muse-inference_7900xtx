@@ -173,6 +173,18 @@ bool muse_run(ggml_backend_cuda_context &ctx,muse::Mode mode,const ggml_tensor *
         }
         int b=k/256;
         GGML_ASSERT(parts>=1 && parts<=b);
+        auto weights=static_cast<const decode::Block*>(w->data);
+        if ((n==19968 && k==6656) || (n==6656 && k==19968)) {
+            static std::once_flag gate_up,down;
+            std::call_once(n==6656?down:gate_up,[&] {
+                fprintf(stderr,"[muse-ab] ffn %d N%d P%d\n",muse::ffn_mode(),n,parts);
+            });
+        }
+        if (kind==muse::Kernel::V4_DIRECT) {
+            decode::wmma_v4_direct<<<n/16,32,0,stream>>>(x,weights,out,m,n,b);
+            CUDA_CHECK(hipGetLastError());
+            return true;
+        }
         size_t size=size_t(m)*n;
         auto &pool=ctx.pool();
         ggml_cuda_pool_alloc<decode::H> h(pool,size_t(b)*256);
@@ -180,7 +192,6 @@ bool muse_run(ggml_backend_cuda_context &ctx,muse::Mode mode,const ggml_tensor *
         if (parts>1) partial.alloc(size*parts);
         decode::pack_a_wmma<<<b,128,0,stream>>>(x,h.get(),sums.get(),m,b);
         CUDA_CHECK(hipGetLastError());
-        auto weights=static_cast<const decode::Block*>(w->data);
         auto y=parts>1 ? partial.get() : out;
         const dim3 grid(n/64,1,parts);
         static std::once_flag v2,n64,n128;
@@ -190,7 +201,11 @@ bool muse_run(ggml_backend_cuda_context &ctx,muse::Mode mode,const ggml_tensor *
                         label,int(d.mode),m,k,n,parts,fast);
             });
         };
-        if (kind==muse::Kernel::V3_N128) {
+        if (kind==muse::Kernel::V4_N32) {
+            decode::wmma_v4_n32<<<n/32,64,0,stream>>>(h.get(),sums.get(),weights,y,m,n,b);
+        } else if (kind==muse::Kernel::V4_NT) {
+            decode::wmma_v4_nt<<<grid,128,0,stream>>>(h.get(),sums.get(),weights,y,m,n,b);
+        } else if (kind==muse::Kernel::V3_N128) {
             decode::wmma_v3_coal_n128<<<dim3((n+127)/128,1,parts),128,0,stream>>>(h.get(),sums.get(),weights,y,m,n,b);
         } else if (kind==muse::Kernel::V3_N64) {
             decode::wmma_v3_coal_n64<<<grid,128,0,stream>>>(h.get(),sums.get(),weights,y,m,n,b);
@@ -205,7 +220,7 @@ bool muse_run(ggml_backend_cuda_context &ctx,muse::Mode mode,const ggml_tensor *
         }
         if (kind==muse::Kernel::V3_N128) log_kind(n128,"v3n128");
         else if (kind==muse::Kernel::V3_N64) log_kind(n64,"v3n64");
-        else log_kind(v2,"v2");
+        else if (kind==muse::Kernel::V2_PIPE) log_kind(v2,"v2");
         return true;
     }
     if (mode==muse::K256) {
@@ -224,5 +239,50 @@ bool muse_run(ggml_backend_cuda_context &ctx,muse::Mode mode,const ggml_tensor *
         fprintf(stderr,"[muse-prefill] mode=%s M=%d K=%d N=%d uniform=%d\n",
                 mode==muse::Lt?"1a":"1b",m,k,n,fast);
     });
+    return true;
+}
+
+bool muse_launch_group(ggml_backend_cuda_context &ctx,ggml_tensor **nodes,bool glu,int parts) {
+    auto stream=ctx.stream();
+    hipStreamCaptureStatus cap;
+    CUDA_CHECK(hipStreamIsCapturing(stream,&cap));
+    auto &pool=ctx.pool();
+    decode::Segments seg{};
+    for(int j=0;j<(glu?2:4);j++) {
+        auto w=nodes[j]->src[0];
+        if(!uniform(pool,w,stream,cap!=hipStreamCaptureStatusNone)) return false;
+        seg.w[j]=static_cast<const decode::Block*>(w->data);
+        seg.dst[j]=static_cast<float*>(nodes[j]->data);
+    }
+    auto x=nodes[0]->src[1];
+    int m=x->ne[1],size=m*19968;
+    bool correct=glu && muse::glu_mode()==1;
+    ggml_cuda_pool_alloc<decode::H> h(pool,(correct?2:1)*26*256);
+    ggml_cuda_pool_alloc<float> sums(pool,26*16),p(pool);
+    if(parts>1) p.alloc((glu?2*size:8704*m)*parts);
+    if(correct) decode::pack_a_corrected<<<26,128,0,stream>>>(static_cast<float*>(x->data),h.get(),sums.get(),m,26);
+    else decode::pack_a_wmma<<<26,128,0,stream>>>(static_cast<float*>(x->data),h.get(),sums.get(),m,26);
+    CUDA_CHECK(hipGetLastError());
+    if(!glu) {
+        decode::wmma_v3_qgkv<<<dim3(136,1,parts),128,0,stream>>>(h.get(),sums.get(),seg,parts>1?p.get():nullptr,m);
+        CUDA_CHECK(hipGetLastError());
+        if(parts>1) decode::reduce_parts_qgkv<<<34*m,256,0,stream>>>(seg,p.get(),m,parts);
+    } else {
+        auto dst=static_cast<float*>(nodes[2]->data);
+        if(parts==1) {
+            if(correct) decode::wmma_glu_direct<true><<<312,128,0,stream>>>(h.get(),sums.get(),seg.w[0],seg.w[1],dst,m);
+            else decode::wmma_glu_direct<false><<<312,128,0,stream>>>(h.get(),sums.get(),seg.w[0],seg.w[1],dst,m);
+        } else {
+            for(int j=0;j<2;j++) {
+                if(correct) decode::wmma_glu_corrected<<<dim3(312,1,parts),128,0,stream>>>(
+                    h.get(),sums.get(),seg.w[j],p.get()+j*size*parts,m);
+                else decode::wmma_v3_coal_n64<<<dim3(312,1,parts),128,0,stream>>>(
+                    h.get(),sums.get(),seg.w[j],p.get()+j*size*parts,m,19968,26);
+                CUDA_CHECK(hipGetLastError());
+            }
+            decode::reduce_parts_glu<<<size/256,256,0,stream>>>(p.get(),dst,size,parts);
+        }
+    }
+    CUDA_CHECK(hipGetLastError());
     return true;
 }

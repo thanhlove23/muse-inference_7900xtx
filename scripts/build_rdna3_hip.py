@@ -43,7 +43,7 @@ stage = out / "units"
 stage.mkdir(exist_ok=True)
 for file in (root / "patches/ggml/muse_kernels").iterdir():
     (stage / file.name).write_bytes(file.read_bytes())
-units = ["mmq", "muse_prefill"]
+units = ["ggml-cuda", "mmq", "muse_prefill"]
 if not args.reuse_attention_mmvq:
     units.extend(["fattn", "mmvq", "norm"])
 for unit in units:
@@ -104,26 +104,35 @@ subprocess.run(link, cwd=args.link_dir or args.link.parent, check=True)
 et = out / "executorch"
 cache = et / "extension/llm/cache"
 cache.mkdir(parents=True, exist_ok=True)
-mask = root / "patches/executorch"
-(cache / "gpu_mask.h").write_bytes((mask / "gpu_mask.h").read_bytes())
-subprocess.run(
-    [
-        compiler,
-        "-x",
-        "hip",
-        "--rocm-path=" + str(args.rocm),
-        "--offload-arch=gfx1100",
-        "-std=c++17",
-        "-O3",
-        "-fPIC",
-        "-shared",
-        "-I" + str(out),
-        mask / "GpuMask.hip",
-        "-L" + str(args.rocm / "lib"),
-        "-lamdhip64",
-        "-Wl,-z,defs",
-        "-o",
-        out / "libmuse_mask.so",
-    ],
-    check=True,
-)
+sources = root / "patches/executorch"
+(cache / "gpu_mask.h").write_bytes((sources / "gpu_mask.h").read_bytes())
+# topk.hip includes src/executorch/muse_pair.h from the patched worker tree.
+pair = next((d / "muse_pair.h" for d in g.parents if (d / "muse_pair.h").is_file()), None)
+if pair is None:
+    p.error("--ggml must point inside the patched ExecuTorch tree containing muse_pair.h")
+include = out / "src/executorch"
+include.mkdir(parents=True, exist_ok=True)
+(include / "muse_pair.h").write_bytes(pair.read_bytes())
+for source, library in [("GpuMask.hip", "libmuse_mask.so"), ("topk.hip", "libmuse_topk.so")]:
+    subprocess.run(
+        [
+            compiler,
+            "-x",
+            "hip",
+            "--rocm-path=" + str(args.rocm),
+            "--offload-arch=gfx1100",
+            "-std=c++17",
+            "-O3",
+            "-fPIC",
+            "-shared",
+            "-I" + str(out),
+            sources / source,
+            "-L" + str(args.rocm / "lib"),
+            "-lamdhip64",
+            "-Wl,--enable-new-dtags,-rpath,$ORIGIN",
+            "-Wl,-z,defs",
+            "-o",
+            out / library,
+        ],
+        check=True,
+    )

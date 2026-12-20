@@ -1,0 +1,962 @@
+--- a/backends/native/llm/batching/native_executor.cpp
++++ b/backends/native/llm/batching/native_executor.cpp
+@@ -1,3 +1,5 @@
++#include <executorch/muse_verify.h>
++#include <executorch/spec_algo.h>
+ // Copyright (c) Meta Platforms, Inc. and affiliates.
+ // All rights reserved.
+ //
+@@ -870,7 +872,7 @@
+   }
+   exec.resize_input(input_slots.positions, {n});
+   exec.set_input(
+-      input_slots.positions, step.positions.data() + off, n, ScalarType::Long);
++      input_slots.positions, msa::active ? msa::active->rope.data() : step.positions.data() + off, n, ScalarType::Long);
+   exec.resize_input(
+       input_slots.selector, {static_cast<int64_t>(selector.size())});
+   exec.set_input(
+@@ -1150,7 +1152,7 @@
+     sequences.reserve(owners.size());
+     size_t width = 0;
+     for (const auto& owner : owners) {
+-      if (!owner.parents.empty() ||
++      if ((!owner.parents.empty() && !msa::active) ||
+           owner.proposals.size() >= max_step_rows() - width) {
+         return false;
+       }
+@@ -1176,7 +1178,26 @@
+     std::iota(selector.begin(), selector.end(), int64_t{0});
+     // Within the capacity a reused result brings, this does not allocate;
+     // only elements past the current size are value-initialized.
+-    logits.resize(width * static_cast<size_t>(state_->vocab_size));
++    auto* req = mt::active;
++    const size_t elements = width * static_cast<size_t>(state_->vocab_size);
++    if (req) {
++      req->dest = &logits;
++      req->target = state_->executable.get();
++      req->v = state_->vocab_size;
++      if (mt::enabled && width == req->m) {
++        req->k = mt::effective(req->policy, width, req->v);
++        size_t index = 0;
++        for (const auto& owner : owners) {
++          auto seed = state_->sessions->seed(owner.sid);
++          if (!seed) req->k = 0;
++          for (size_t j = 0; j <= owner.proposals.size(); ++j)
++            req->policy[index++].seed = seed.value_or(0);
++        }
++      }
++      req->m = width;
++      if (req->k) req->reason = mt::Layout;
++    }
++    if (!req || !req->k) logits.resize(elements);
+     result.first_row.reserve(owners.size());
+     if (taps) {
+       result.lease.map.reserve(width);
+@@ -1225,9 +1246,28 @@
+               static_cast<int>(width),
+               selector,
+               taps.get())) {
+-        state_->executable->get_output(
+-            0, logits.data(), logits.size(), ScalarType::Float);
++        if (req && mt::enabled && !req->compact) ++mt::failures[req->reason];
++        if (req && req->compact) {
++          logits.clear();
++        } else if (!req || !req->written) {
++          logits.resize(elements);
++          state_->executable->get_output(
++              0, logits.data(), elements, ScalarType::Float);
++        }
+         if (state_->sessions->finish_verify(*step)) {
++          if(msa::active && taps) {
++            msa::active->taps=[this,taps](const msa::Path& path) {
++              msa::gather(path,[&](int src,int dst) {
++                if(taps->buffer_) {
++                  state_->host->copy_rows(*taps->buffer_,{src,1},*taps->buffer_,dst);
++                } else {
++                  auto w=taps->row_elements_;
++                  auto data=taps->host_rows_.data();
++                  std::copy_n(data+src*w,w,data+dst*w);
++                }
++              });
++            };
++          }
+           result.lease.taps = std::move(taps);
+           out = std::move(result);
+           return true;
+--- a/backends/native/llm/dflash/NativeDFlashDrafter.cpp
++++ b/backends/native/llm/dflash/NativeDFlashDrafter.cpp
+@@ -1,3 +1,4 @@
++#include <executorch/spec_algo.h>
+ // Copyright (c) Meta Platforms, Inc. and affiliates.
+ // All rights reserved.
+ //
+@@ -575,6 +576,29 @@
+       }
+       const std::vector<DFlashDraft::Proposal> drafted = s.run(call, proposals);
+       for (size_t j = 0; j < group.size(); ++j) {
++        const auto& d = drafted.at(j);
++        auto& dst = out[group[j]];
++        const auto& req = requests[group[j]];
++        if ((msa::enabled("MUSE_SPEC_TREE") || msa::enabled("MUSE_SPEC_REJ")) &&
++            d.length==15 && d.top_k==16 &&
++            std::all_of(d.scores.begin(),d.scores.end(),[](float v){return std::isfinite(v);})) {
++          if (msa::enabled("MUSE_SPEC_TREE")) {
++            auto nodes=msa::tree(d,msa::option("MUSE_SPEC_TREE_MAX_CHILDREN",3,1,8),
++                msa::option("MUSE_SPEC_TREE_MAX_DEPTH",15,1,15),
++                msa::option("MUSE_SPEC_TREE_TEMP",1,.001,100));
++            for(auto& node:nodes) {
++              dst.tokens.push_back(node.token_id);
++              dst.parents.push_back(node.parent_idx+1);
++            }
++            continue;
++          }
++          if (msa::enabled("MUSE_SPEC_REJ") && req.sampling.temperature>0) {
++            const double temp=msa::option("MUSE_SPEC_REJ_TEMP",req.sampling.temperature,.001,100);
++            std::mt19937_64 rng(req.seed ^ (0xd1342543de82ef95ULL*(1+req.context.start+req.context.tokens.size())));
++            msa::propose(d,dst,temp,rng);
++            continue;
++          }
++        }
+         for (const int64_t token : drafted.at(j).greedy_path()) {
+           out[group[j]].tokens.push_back(static_cast<batching::Token>(token));
+         }
+--- a/backends/native/runtime/engine/ggml/GgmlExecutor.cpp
++++ b/backends/native/runtime/engine/ggml/GgmlExecutor.cpp
+@@ -1,3 +1,5 @@
++#include <executorch/muse_verify.h>
++#include <executorch/spec_algo.h>
+ // Copyright (c) Meta Platforms, Inc. and affiliates.
+ // All rights reserved.
+ //
+@@ -839,9 +841,57 @@
+           "ggml: graph execution failed with status " +
+           std::to_string(static_cast<int>(status)));
+     }
++    // Only NativeExecutor's synchronous target verify binds a destination.
++    auto* req = mt::active;
++    if (req && req->target == static_cast<EngineExecutable*>(this) &&
++        req->dest && !outputs_.empty() && !output_rows_[0].buffer) {
++      const auto& slot = instance.outputs.at(0);
++      auto* t = slot.tensor;
++      const size_t bytes = ggml_nbytes(t);
++      const bool match = mt::layout(
++          outputs_[0].meta.dtype == ScalarType::Float && t->type == GGML_TYPE_F32,
++          ggml_is_contiguous(t) && t->ne[2] == 1 && t->ne[3] == 1 &&
++          !slot.sizes.empty() && slot.sizes.back() == req->v &&
++          checked_numel(slot.sizes) == req->m * req->v,
++          t->ne[0], t->ne[1], bytes, req->v, req->m, t->data);
++      if (match && req->k) {
++        req->reason = mt::Device;
++        auto dev = t->buffer ? ggml_backend_buft_get_device(
++            ggml_backend_buffer_get_type(t->buffer)) : nullptr;
++        if (dev && dev == gpu_device_ && mt::eligible(
++                ggml_backend_buffer_is_host(t->buffer),
++                ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_GPU,
++                ggml_backend_reg_name(ggml_backend_dev_backend_reg(dev))) &&
++            ggml_backend_buffer_get_type(t->buffer) == ggml_backend_dev_buffer_type(dev)) {
++          const std::string name = ggml_backend_dev_name(dev);
++          for (int id = 0; id < 64; ++id) {
++            if (name != "ROCm" + std::to_string(id)) continue;
++            static auto run = mt::load("$ORIGIN/libmuse_topk.so");
++            req->reason = mt::Missing;
++            if (!run) break;
++            req->reason = mt::Launch;
++            if (run(id, static_cast<const float*>(t->data), req->m, req->v,
++                    req->k, req->pairs)) break;
++            req->reason = mt::Numeric;
++            if (!req->validate()) break;
++            req->compact = req->written = true;
++            ++mt::hits;
++            if (req->k == 1) ++mt::one;
++            if (req->k == 64) ++mt::sixtyfour;
++            const size_t small = req->m * req->k * sizeof(mt::Pair);
++            if (bytes > small) mt::saved += bytes - small;
++            break;
++          }
++        }
++      }
++      req->copy_direct(match, [&](float* dst) {
++        ggml_backend_tensor_get(t, dst, 0, bytes);
++      });
++    }
++    const bool skip = req && req->target == static_cast<EngineExecutable*>(this) && req->written;
+     size_t staged = 0;
+     for (size_t i = 0; i < outputs_.size(); ++i) {
+-      if (output_rows_[i].buffer == nullptr) {
++      if (!(skip && i == 0) && output_rows_[i].buffer == nullptr) {
+         staged += GGML_PAD(
+             ggml_nbytes(instance.outputs.at(i).tensor), kStagingAlignment);
+       }
+@@ -851,7 +901,7 @@
+       OutputSlot& output = outputs_[i];
+       ggml_tensor* tensor = instance.outputs.at(i).tensor;
+       output.sizes = instance.outputs.at(i).sizes;
+-      if (output_rows_[i].buffer != nullptr) {
++      if ((skip && i == 0) || output_rows_[i].buffer != nullptr) {
+         output.data = nullptr;
+         output.nbytes = 0;
+         continue;
+@@ -3271,7 +3321,15 @@
+       step.positions.push_back(static_cast<int32_t>(position));
+     }
+     if (kv_cache_.cells != nullptr) {
+-      step.gpu_mask = mask_fill_ && !kv_cache_.cells->block_queries() &&
++      if(auto f=msa::active) {
++        if(f->rope.size()!=step.positions.size() ||
++           !std::equal(f->rope.begin(),f->rope.end(),step.positions.begin()))
++          throw std::logic_error("tree positions");
++        // Keep physical placement and rewind contiguous. Graph inputs keep RoPE depths.
++        std::iota(step.positions.begin(),step.positions.end(),step.positions.front());
++        kv_cache_.cells->defer_masks();
++      }
++      step.gpu_mask = !msa::active && mask_fill_ && !kv_cache_.cells->block_queries() &&
+           step.positions.size() > 1 && kv_cache_.cells->defer_masks();
+       // Placing the step claims its cells for every layer of the forward.
+       const cache::CellStep* placed = kv_cache_.cells->place_step(
+@@ -3409,6 +3467,8 @@
+     const ggml_fp16_t masked =
+         ggml_fp32_to_fp16(-std::numeric_limits<float>::infinity());
+     const bool block_queries = offgraph_cache_.block_queries;
++    std::map<int,msa::Path> placements;
++    if(msa::active) kv_cache_.cells->mask_metadata(mask_metadata_);
+     for (const OffGraphUploads::Group& group : slots.groups) {
+       const cache::CellStep* step = kv_cache_.cells->place_step(
+           group.layer,
+@@ -3441,6 +3501,18 @@
+           static_cast<size_t>(slots.queries * group.keys) *
+           sizeof(ggml_fp16_t));
+       auto* bias = reinterpret_cast<ggml_fp16_t*>(mask.data());
++      if(auto f=msa::active) {
++        const auto& layer=offgraph_storage_->layers.at(group.layer);
++        if(block_queries || slots.queries!=slots.tokens ||
++           mask_metadata_.size()!=size_t(kv_cache_.cells->used_end()+slots.tokens))
++          throw std::logic_error("tree mask dimensions");
++        auto& cells=placements[layer.window];
++        cells.assign(step->cells.begin(),step->cells.end());
++        msa::mask(*f,mask_metadata_.data(),kv_cache_.cells->used_end(),cells,
++                  group.first_key,group.keys,layer.window,layer.ring?layer.k->ne[1]:0,
++                  reinterpret_cast<uint16_t*>(bias),muse_mask::bias);
++        continue;
++      }
+       for (int64_t i = 0; i < slots.queries; ++i) {
+         const int64_t row =
+             block_queries && !step->query_rows_only ? step->query_rows[i] : i;
+@@ -3451,6 +3523,37 @@
+               j < used && bits[j] != 0 ? attend : masked;
+         }
+       }
++    }
++    if(msa::active) {
++      msa::active->kv=[storage=offgraph_storage_,slotsByWindow=std::move(placements)]
++          (const msa::Path& path) {
++        // Each call completes before a later destination can overwrite its source.
++        size_t count=0;
++        for(auto& l:storage->layers) count+=l.k->ne[2]+l.v->ne[2];
++        msa::gather(path,[&](int src,int dst) {
++          ggml_context_ptr ctx(ggml_init({ggml_tensor_overhead()*(2*count+1),nullptr,true}));
++          if(!ctx) throw std::bad_alloc();
++          std::vector<const ggml_tensor*> from;
++          std::vector<ggml_tensor*> to;
++          for(auto& l:storage->layers) {
++            auto& cells=slotsByWindow.at(l.window);
++            for(auto t:{l.k,l.v}) for(int h=0;h<t->ne[2];++h) {
++              auto view=[&](int i) {
++                int row=cells.at(i);
++                if(row<0 || row>=t->ne[1]) throw std::logic_error("tree KV row");
++                auto v=ggml_view_2d(ctx.get(),t,t->ne[0],1,t->nb[1],
++                                    h*t->nb[2]+row*t->nb[1]);
++                if(ggml_backend_view_init(v)!=GGML_STATUS_SUCCESS)
++                  throw std::runtime_error("tree KV view");
++                return v;
++              };
++              from.push_back(view(src));
++              to.push_back(view(dst));
++            }
++          }
++          ggml_backend_tensor_copy_n(from.data(),to.data(),from.size());
++        });
++      };
+     }
+   }
+ 
+--- a/extension/llm/batching/speculative/speculative_executor.cpp
++++ b/extension/llm/batching/speculative/speculative_executor.cpp
+@@ -1,3 +1,5 @@
++#include <executorch/muse_verify.h>
++#include <executorch/spec_algo.h>
+ /*
+  * Copyright (c) Meta Platforms, Inc. and affiliates.
+  * All rights reserved.
+@@ -170,12 +172,24 @@
+     const auto it = sessions_.find(session);
+     if (it != sessions_.end()) {
+       log_stats(session, it->second);
++      if (!it->second.plan.q.empty() && !(params.temperature>0)) {
++        it->second.proposals.reset();
++        it->second.plan={};
++      }
+       it->second.sampling = params;
+       it->second.seed = seed;
+     }
+   }
+ 
+   bool execute(const BatchInput& batch, BatchOutput& out) override {
++    std::chrono::steady_clock::time_point start;
++    uint64_t before = 0;
++    if (trace_) {
++      start = std::chrono::steady_clock::now();
++      trace_mode_ = "plain";
++      trace_n_ = 0;
++      before = totals_.verifies;
++    }
+     out.refused = false;
+     target_refused_ = false;
+     std::unordered_map<SessionId, Position> cursors;
+@@ -313,13 +327,18 @@
+             proposals.size(),
+             static_cast<size_t>(std::min(
+                 max_n, drafts_within_limit(target_->frontier(input.sid))))));
+-        if (!owners.empty() && rows + 1 + proposals.size() > max_rows_) {
++        if (!owners.empty() && (rows + 1 + proposals.size() > max_rows_ ||
++            !session.plan.parents.empty() || !owners.front().parents.empty())) {
+           *session.proposals = std::move(proposals);
+           break;
+         }
+         rows += 1 + proposals.size();
+         owners.push_back(
+             {input.sid, *session.pending, std::move(proposals), {}});
++        if(!session.plan.parents.empty()) {
++          owners.back().parents=session.plan.parents;
++          owners.back().parents.resize(owners.back().proposals.size());
++        }
+         inputs.push_back(spec[next]);
+         frontiers.push_back(target_->frontier(input.sid));
+         ++next;
+@@ -329,6 +348,11 @@
+         return false;
+       }
+       ran = true;
++    }
++    if (trace_) {
++      const double ms = std::chrono::duration<double,std::milli>(
++          std::chrono::steady_clock::now()-start).count();
++      msa::write_trace(trace_, totals_.verifies-before, ms, trace_mode_, trace_n_, out);
+     }
+     return true;
+   }
+@@ -346,6 +370,7 @@
+     std::optional<Token> pending;
+     // Drafted after `pending`.
+     std::optional<std::vector<Token>> proposals;
++    Proposal plan;
+     SamplingParams sampling;
+     std::optional<std::uint64_t> seed;
+     Stats stats;
+@@ -397,6 +422,7 @@
+   }
+ 
+   void log_stats(SessionId sid, Session& session) {
++    if (session.generated) mt::report();
+     if (!log_stats_ || !session.generated) {
+       return;
+     }
+@@ -510,6 +536,8 @@
+     r.max_n = max_n;
+     r.sampling = session.sampling;
+     r.seed = session.seed.value_or(0);
++    if (!session.seed && msa::enabled("MUSE_SPEC_REJ") && !greedy(session))
++      r.seed = std::random_device{}();
+     return r;
+   }
+ 
+@@ -535,8 +563,8 @@
+             proposals.size() == requests.size();
+       });
+       for (size_t j = 0; j < owners.size(); ++j) {
+-        if (!ok || !proposals.at(j).parents.empty() ||
+-            !proposals.at(j).q.empty()) {
++        if (!ok || (!proposals.at(j).parents.empty() && !msa::enabled("MUSE_SPEC_TREE")) ||
++            (!proposals.at(j).q.empty() && !msa::enabled("MUSE_SPEC_REJ"))) {
+           drop(*owners.at(j));
+           continue;
+         }
+@@ -546,6 +574,7 @@
+         // No proposals: the session decodes plain next and keeps its drafter.
+         if (!tokens.empty()) {
+           owners.at(j)->proposals = std::move(tokens);
++          owners.at(j)->plan = std::move(proposals[j]);
+         }
+       }
+     }
+@@ -751,7 +780,31 @@
+      private:
+       VerifyResult& result_;
+     } release(result);
+-    if (!target_->verify(owners, result)) {
++    msa::Frame frame;
++    const bool branched = !owners.front().parents.empty();
++    if (branched) frame.init(owners.front().parents, frontiers.front());
++    mt::Verify transfer;
++    if (mt::enabled) {
++      for (const auto& owner : owners) {
++        const auto& session = sessions_.at(owner.sid);
++        // Rejection coupling needs the full target distribution for this group.
++        if (!branched && !session.plan.q.empty() && !greedy(session)) {
++          transfer.m = 0;
++          break;
++        }
++        const auto& p = session.sampling;
++        // Fail compilation if SamplingParams gains another field.
++        const auto& [temp, prob, top] = p;
++        for (size_t i = 0; i <= owner.proposals.size() && transfer.m < 16; ++i)
++          transfer.policy[transfer.m++] = {temp, prob, top, 0, 0};
++      }
++    }
++    const bool verified = [&] {
++      msa::Scope<msa::Frame> tree_scope(msa::active, branched ? &frame : nullptr);
++      mt::Scope scope(mt::enabled || mt::direct ? &transfer : nullptr);
++      return target_->verify(owners, result);
++    }();
++    if (!verified) {
+       // A refused verify moved no frontier, so the group decodes plain.
+       return run_plain(batch, inputs, out);
+     }
+@@ -789,13 +842,29 @@
+       const VerifyOwner& owner = owners[j];
+       const size_t first = result.first_row[j];
+       const size_t n = owner.proposals.size();
+-      const size_t logit_rows = vocab_ == 0 ? 0 : result.logits.size() / vocab_;
++      const size_t logit_rows = transfer.compact ? transfer.m : vocab_ == 0 ? 0 : result.logits.size() / vocab_;
+       if (first >= logit_rows || n >= logit_rows - first) {
+         return false;
+       }
+       const bool argmax = greedy(sessions_.at(owner.sid));
+-      // Row k predicts the token at frontier + 1 + k.
++      const auto& plan=sessions_.at(owner.sid).plan;
++      if (trace_) trace_mode_=branched ? "tree" : (!plan.q.empty() && !argmax ? "rej" : "base");
++      if (trace_) trace_n_=n;
++      std::vector<int32_t> path{0};
++      // Physical row selects candidates. Logical depth selects the RNG coin.
+       const auto draw = [&](size_t k) -> std::optional<Token> {
++        const auto pos = msa::target_position(frontiers[j], branched ? &frame : nullptr, k);
++        if (transfer.compact) {
++          const auto* a = transfer.pairs + (first + k) * transfer.k;
++          if (argmax) return a->id;
++          std::optional<Token> token;
++          attempt([&] {
++            token = util::compact_draw(a, transfer.policy[first + k],
++                pos);
++            return true;
++          });
++          return token;
++        }
+         float* logits = result.logits.data() + (first + k) * vocab_;
+         if (argmax) {
+           return static_cast<Token>(
+@@ -804,25 +873,44 @@
+         // A draw that throws fails the batch as a refused one does.
+         std::optional<Token> token;
+         attempt([&] {
+-          token = target_->sample(
+-              owner.sid, logits, frontiers[j] + 1 + static_cast<Position>(k));
++          if(!branched && !plan.q.empty() && k<n) {
++            msa::Coupling c;
++            c.token=owner.proposals[k];
++            for(auto a:plan.q.at(k)) c.q.push_back({a.token,int(a.prob*msa::mass)});
++            auto seed=sessions_.at(owner.sid).seed;
++            c.rng.seed((seed ? *seed : std::random_device{}()) ^
++                       (0xa0761d6478bd642fULL*pos) ^ 0xe7037ed1a0b428dbULL);
++            msa::Scope<msa::Coupling> scope(msa::coupling,&c);
++            token=target_->sample(owner.sid,logits,pos);
++          } else {
++            token=target_->sample(owner.sid,logits,pos);
++          }
+           return true;
+         });
+         return token;
+       };
+-      size_t k = 0;
+-      std::optional<Token> drawn = draw(0);
+-      while (drawn && k < n && owner.proposals[k] == *drawn) {
+-        drawn = draw(++k);
+-      }
+-      if (!drawn) {
+-        return false;
+-      }
+-      const Token correction = *drawn;
+-      std::vector<int32_t> path(k + 1);
+-      std::iota(path.begin(), path.end(), 0);
++      auto drawn=draw(0);
++      while(drawn) {
++        int next=msa::child(owner.parents,owner.proposals,path.back(),*drawn);
++        if(next<0) break;
++        path.push_back(next);
++        drawn=draw(next);
++      }
++      if(!drawn) return false;
++      const Token correction=*drawn;
++      size_t k=path.size()-1;
++      if(branched) {
++        if(!frame.kv || (taps_ && !frame.taps)) return false;
++        if(!attempt([&] {
++          frame.kv(path);
++          if(frame.taps) frame.taps(path);
++          return true;
++        })) return false;
++      }
+       // A commit that throws fails the batch as a refused one does.
+-      if (!attempt([&] { return target_->commit(owner.sid, path); })) {
++      auto prefix=path;
++      if(branched) std::iota(prefix.begin(),prefix.end(),0);
++      if (!attempt([&] { return target_->commit(owner.sid, prefix); })) {
+         return false;
+       }
+       abandon.committed[j] = true;
+@@ -833,12 +921,12 @@
+ 
+       Output& output = out.outputs.at(inputs.at(j)).emplace();
+       output.sid = owner.sid;
+-      output.tokens.assign(
+-          owner.proposals.begin(), owner.proposals.begin() + k);
++      for(size_t i=1;i<path.size();++i)
++        output.tokens.push_back(owner.proposals[path[i]-1]);
+       output.tokens.push_back(correction);
+ 
+       Session& session = sessions_.at(owner.sid);
+-      if (log_stats_) {
++      if (log_stats_ || trace_) {
+         for (Stats* stats : {&session.stats, &totals_}) {
+           stats->proposed += n;
+           stats->accepted += k;
+@@ -927,6 +1015,9 @@
+   const size_t max_rows_;
+   const size_t vocab_;
+   int n_draft_ = 0;
++  const char* const trace_ = std::getenv("MUSE_SPEC_TRACE");
++  const char* trace_mode_="plain";
++  size_t trace_n_=0;
+   Stats totals_;
+   // Every verify writes here, so a target can reuse its logits' storage.
+   VerifyResult verified_;
+--- a/extension/llm/batching/util/session_table.cpp
++++ b/extension/llm/batching/util/session_table.cpp
+@@ -1,3 +1,5 @@
++#include <executorch/muse_verify.h>
++#include <executorch/spec_algo.h>
+ /*
+  * Copyright (c) Meta Platforms, Inc. and affiliates.
+  * All rights reserved.
+@@ -68,7 +70,7 @@
+ // e^x to about two float ulps, branch free so that a loop of it
+ // vectorizes: x = n ln 2 + r, |r| <= ln 2 / 2, with a degree-7 polynomial
+ // for e^r. Exact at 0; NaN stays NaN; below e^-87 it is 0, never denormal.
+-float exp_approx(float x) {
++[[gnu::noinline]] float exp_approx(float x) {
+   const bool nan = x != x;
+   const float clamped = nan ? 0.0f : std::min(std::max(x, -87.0f), 88.0f);
+   const float n = std::floor(clamped * 1.44269504f + 0.5f);
+@@ -264,6 +266,18 @@
+   ET_DCHECK_MSG(
+       weights.size() == static_cast<std::size_t>(vocab_size),
+       "fill_weights sizes the weights to the vocabulary");
++  if(auto* c=msa::coupling; c && total>0 && std::isfinite(total)) {
++    msa::Law law;
++    int last=0;
++    double sum=0;
++    for(int v=0;v<vocab_size;++v) {
++      sum+=weights[v];
++      int end=v+1==vocab_size ? msa::mass : msa::boundary(sum,total);
++      if(end>last) law.push_back({static_cast<Token>(v),end-last});
++      last=end;
++    }
++    return msa::reject(std::move(law),c->q,c->token,c->rng);
++  }
+   const double target = static_cast<double>(coin) * total;
+   double cdf = 0.0;
+   for (std::int32_t v = 0; v < vocab_size; ++v) {
+@@ -288,6 +302,17 @@
+     logit = exp_approx((logit - max) / temperature);
+     weights += logit;
+   }
++  if(auto* c=msa::coupling; c && weights>0 && std::isfinite(weights)) {
++    msa::Law law;
++    double sum=0;
++    int last=0;
++    for(auto [w,x]:candidates) {
++      int end=msa::boundary(sum+=w,weights);
++      law.push_back({x,end-last});
++      last=end;
++    }
++    return msa::reject(std::move(law),c->q,c->token,c->rng);
++  }
+   const double target = static_cast<double>(coin) * weights;
+   double cdf = 0.0;
+   for (const auto& [weight, token] : candidates) {
+@@ -300,6 +325,17 @@
+ }
+ 
+ } // namespace
++
++uint64_t compact_draw(const mt::Pair* a, mt::Policy r, int32_t position) {
++  auto state = position_state(r.seed, position);
++  const float coin = next_coin(state);
++  if (r.keep == 1) return a->id;
++  std::vector<Candidate> candidates;
++  candidates.reserve(r.keep);
++  for (int j = 0; j < r.keep; ++j)
++    candidates.emplace_back(a[j].x, a[j].id);
++  return draw_candidates(candidates, a->x, r.temperature, coin);
++}
+ 
+ Token draw_top_k_then_top_p(
+     const float* logits,
+--- a/extension/llm/serving/serving_runtime.cpp
++++ b/extension/llm/serving/serving_runtime.cpp
+@@ -1,3 +1,4 @@
++#include <executorch/muse_verify.h>
+ /*
+  * Copyright (c) Meta Platforms, Inc. and affiliates.
+  * All rights reserved.
+@@ -611,6 +612,11 @@
+     stats.generated_token_ids = completed && text.output
+         ? text.output->generated_token_ids()
+         : std::nullopt;
++    if (mt::on("MUSE_AB_IDS") && stats.generated_token_ids) {
++      std::string ids;
++      for (auto id : *stats.generated_token_ids) ids += " " + std::to_string(id);
++      std::fprintf(stderr, "[muse-ab] decode_ms=%.6f ids=%s\n", stats.decode_ms, ids.c_str());
++    }
+     if (!completion.current_session || !text.started) {
+       return;
+     }
+--- /dev/null
++++ b/muse_pair.h
+@@ -0,0 +1,16 @@
++#pragma once
++#include <cstdint>
++namespace mt {
++struct Pair { float x; int32_t id; };
++static_assert(sizeof(Pair)==8);
++constexpr int lanes=128, blocks=128;
++#ifdef __HIPCC__
++__host__ __device__
++#endif
++inline bool better(Pair a, Pair b) {
++  // -1 is empty, NaN poisons a whole verify (CPU heap has no NaN ordering).
++  if (a.id<0 || b.id<0) return a.id>b.id;
++  if (a.x!=a.x || b.x!=b.x) return b.x==b.x;
++  return a.x>b.x || (a.x==b.x && a.id<b.id);
++}
++}
+--- /dev/null
++++ b/muse_verify.h
+@@ -0,0 +1,108 @@
++#pragma once
++#include "muse_pair.h"
++#include <algorithm>
++#include <atomic>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <dlfcn.h>
++#include <vector>
++
++namespace mt {
++inline bool on(const char* key) {
++  auto p=std::getenv(key);
++  return p && !std::strcmp(p,"1");
++}
++inline const bool direct=on("MUSE_LOGITS_DIRECT"), enabled=on("MUSE_GPU_TOPK");
++enum Reason { Unsupported, Layout, Device, Missing, Launch, Numeric, Count };
++inline std::atomic<unsigned long long> failures[Count]{}, hits{}, one{}, sixtyfour{}, saved{}, copies{};
++inline void report() {
++  if (enabled || direct)
++    std::fprintf(stderr,"[muse-topk] hits=%llu k1=%llu k64=%llu saved=%llu direct=%llu policy=%llu layout=%llu device=%llu missing=%llu launch=%llu numeric=%llu\n",
++      hits.load(),one.load(),sixtyfour.load(),saved.load(),copies.load(),
++      failures[Unsupported].load(),failures[Layout].load(),failures[Device].load(),
++      failures[Missing].load(),failures[Launch].load(),failures[Numeric].load());
++}
++struct Policy {
++  float temperature,p;
++  int k,keep;
++  uint64_t seed;
++};
++inline int effective(const Policy* rows,int m,int v) {
++  if(m<1 || m>16 || v<1) return 0;
++  int k=1;
++  bool greedy=true;
++  for(int i=0;i<m;i++) {
++    auto r=rows[i];
++    if(r.k<1 || r.k>64) return 0;
++    k=std::max(k,r.k);
++    if(r.temperature>0) {
++      // Without nucleus sorting the CPU draws in implementation-specific heap order.
++      if(r.k>=v || !(r.p>0 && r.p<1)) return 0;
++      greedy=false;
++    }
++  }
++  return greedy?1:std::min(v,k);
++}
++inline bool layout(bool fp32,bool contiguous,int64_t cols,int64_t rows,
++                   size_t n,int v,size_t m,const void* dst) {
++  return fp32 && contiguous && v>0 && cols==v && rows>0 && size_t(rows)==m &&
++         n==m*v*sizeof(float) && dst && uintptr_t(dst)%alignof(float)==0;
++}
++using Run=int(*)(int,const float*,int,int,int,Pair*);
++inline Run load(const char* path) {
++  void* h=dlopen(path,RTLD_LOCAL|RTLD_NOW);
++  return h?reinterpret_cast<Run>(dlsym(h,"muse_topk")):nullptr;
++}
++inline bool eligible(bool host,bool gpu,const char* registry) {
++  return !host && gpu && !std::strcmp(registry,"ROCm");
++}
++struct Verify {
++  Policy policy[16];
++  Pair pairs[16*64];
++  size_t m=0;
++  int v=0,k=0;
++  const void* target=nullptr;
++  std::vector<float>* dest=nullptr;
++  bool compact=false,written=false;
++  Reason reason=Unsupported;
++  template<class Copy>
++  void copy_direct(bool match, Copy copy) {
++    if (!match || !direct || written) return;
++    dest->resize(m * v);
++    copy(dest->data());
++    written = true;
++    ++copies;
++  }
++  bool validate() {
++    for(int i=0;i<int(m);i++) {
++      auto a=pairs+i*k;
++      auto& r=policy[i];
++      if(std::isnan(a[0].x)) return false;
++      r.keep=1;
++      if(!(r.temperature>0) || !std::isfinite(a[0].x)) continue;
++      // CPU sums in heap order before sorting. Bound double rounding across
++      // all permutations of <=64 nonnegative terms. Refuse ambiguous cuts.
++      double mass[64],sum=0;
++      for(int j=0;j<r.k;j++)
++        mass[j]=sum+=std::exp(double(a[j].x-a[0].x));
++      double target=sum*r.p;
++      for(int j=0;j<r.k;j++) {
++        if(std::abs(mass[j]-target)<=1e-12*sum) return false;
++        if(mass[j]>=target) { r.keep=j+1; break; }
++      }
++    }
++    return true;
++  }
++};
++inline thread_local Verify* active=nullptr;
++struct Scope {
++  Verify* prev=active;
++  explicit Scope(Verify* p) { active=p; }
++  ~Scope() { active=prev; }
++};
++}
++namespace executorch::extension::llm::batching::util {
++uint64_t compact_draw(const mt::Pair*,mt::Policy,int32_t);
++}
+--- /dev/null
++++ b/spec_algo.h
+@@ -0,0 +1,198 @@
++#pragma once
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <cstdlib>
++#include <functional>
++#include <random>
++#include <stdexcept>
++#include <string_view>
++#include <vector>
++#include <chrono>
++#include <cstdio>
++
++namespace msa {
++using Path = std::vector<int32_t>;
++inline bool enabled(const char* key) {
++  auto v = std::getenv(key);
++  return v && std::string_view(v) == "1";
++}
++inline double option(const char* key,double fallback,double lo,double hi) {
++  auto v = std::getenv(key);
++  if (!v) return fallback;
++  char* end;
++  double x = std::strtod(v,&end);
++  return *end || x<lo || x>hi || !std::isfinite(x) ? fallback : x;
++}
++struct Node {
++  int64_t token_id;
++  int parent_idx, depth, column;
++  double log_score, draft_q_prob;
++};
++template<class Draft>
++std::vector<Node> tree(const Draft& d,int children,int depth,double temp) {
++  std::vector<Node> nodes, frontier;
++  auto expand = [&](int parent,int t,int prev,double score) {
++    if (t>=depth || t>=d.length) return;
++    auto row = d.scores.data()+(t*d.top_k+prev)*d.top_k;
++    Path order;
++    for(int i=0;i<d.top_k;i++) order.push_back(i);
++    std::stable_sort(order.begin(),order.end(),[&](int a,int b){return row[a]>row[b];});
++    double sum=0;
++    for(int i:order) sum+=std::exp((double(row[i])-row[order.front()])/temp);
++    std::vector<int64_t> seen;
++    for(int i:order) {
++      auto token=d.candidate_ids[t*d.top_k+i];
++      if(std::find(seen.begin(),seen.end(),token)!=seen.end()) continue;
++      seen.push_back(token);
++      double logq=(double(row[i])-row[order.front()])/temp-std::log(sum);
++      frontier.push_back({token,parent,t+1,i,score+logq,std::exp(logq)});
++      if(int(seen.size())==children) break;
++    }
++  };
++  expand(-1,0,0,0);
++  while(!frontier.empty() && nodes.size()<15) {
++    auto it=std::max_element(frontier.begin(),frontier.end(),
++      [](auto& a,auto& b){return a.log_score<b.log_score;});
++    Node n=*it;
++    frontier.erase(it);
++    nodes.push_back(n);
++    expand(int(nodes.size())-1,n.depth,n.column,n.log_score);
++  }
++  return nodes;
++}
++
++// The target uses a 24-bit coin and a strict comparison against each CDF.
++// Count the exact number of coins in each interval, including the endpoint 0.
++constexpr int mass=1<<24;
++struct Atom { uint64_t token; int count; };
++using Law=std::vector<Atom>;
++inline int boundary(double cdf,double total) {
++  int n=std::clamp(int(std::ceil(cdf/total*mass)),0,mass);
++  if(n && double(n-1)/mass*total>=cdf) --n;
++  if(n<mass && double(n)/mass*total<cdf) ++n;
++  return n;
++}
++template<class R> int ticket(R& rng,int n) {
++  if(n<=0) throw std::logic_error("empty probability law");
++  return std::uniform_int_distribution<int>(0,n-1)(rng);
++}
++inline int weight(const Law& law,uint64_t x) {
++  int n=0;
++  for(auto a:law) if(a.token==x) n+=a.count;
++  return n;
++}
++inline uint64_t pick(const Law& law,int u) {
++  for(auto a:law) if((u-=a.count)<0) return a.token;
++  throw std::logic_error("probability deficit");
++}
++template<class R>
++uint64_t reject(Law p,const Law& q,uint64_t d,R& rng) {
++  if(ticket(rng,weight(q,d))<weight(p,d)) return d;
++  int sum=0;
++  for(auto& a:p) sum+=a.count=std::max(0,a.count-weight(q,a.token));
++  return pick(p,ticket(rng,sum));
++}
++struct Coupling {
++  Law q;
++  uint64_t token;
++  std::mt19937_64 rng;
++};
++inline thread_local Coupling* coupling=nullptr;
++struct Frame {
++  Path parent{-1}, depth{0};
++  std::vector<int64_t> rope;
++  std::function<void(const Path&)> kv,taps;
++  void init(const Path& parents,int base) {
++    rope.push_back(base);
++    for(int p:parents) {
++      parent.push_back(p);
++      int d=depth.at(p)+1;
++      depth.push_back(d);
++      rope.push_back(base+d);
++    }
++  }
++  bool visible(int query,int key,int window) const {
++    if(window && depth[query]-depth[key]>=window) return false;
++    while(query>key) query=parent[query];
++    return query==key;
++  }
++};
++inline int32_t target_position(int32_t frontier, const Frame* tree, size_t row) {
++  return frontier + 1 + (tree ? tree->depth[row] : static_cast<int32_t>(row));
++}
++inline thread_local Frame* active=nullptr;
++template<class T> struct Scope {
++  T*& slot;
++  T* old;
++  Scope(T*& s,T* v):slot(s),old(s){slot=v;}
++  ~Scope(){slot=old;}
++};
++template<class F> void gather(const Path& path,F copy) {
++  for(int j=1;j<int(path.size());++j) {
++    if(path[j]<=path[j-1]) throw std::logic_error("invalid path");
++    if(path[j]!=j) copy(path[j],j);
++  }
++}
++inline int child(const Path& parents,const std::vector<uint64_t>& tokens,int row,uint64_t token) {
++  if(parents.empty()) return row<int(tokens.size()) && tokens[row]==token ? row+1 : -1;
++  for(int i=row;i<int(tokens.size());i++)
++    if(parents[i]==row && tokens[i]==token) return i+1;
++  return -1;
++}
++}
++
++namespace msa {
++template<class Cell,class Bias>
++void mask(const Frame& frame,Cell* metadata,int used,const Path& slots,
++          int first,int keys,int window,int ring,uint16_t* dst,Bias bias) {
++  for(int i=0;i<int(slots.size());i++) {
++    metadata[used+i].pos=frame.rope.at(i);
++    auto row=dst+i*keys;
++    for(int j=0;j<keys;j++) row[j]=bias(metadata,used,i,first+j,window,ring);
++    for(int j=0;j<int(slots.size());j++) {
++      int at=slots[j]-first;
++      if(at<0 || at>=keys) throw std::logic_error("tree slot outside mask");
++      row[at]=frame.visible(i,j,window)?0:0xfc00;
++    }
++  }
++}
++}
++
++namespace msa {
++template<class Draft,class Proposal,class R>
++void propose(const Draft& d,Proposal& dst,double temp,R& rng) {
++  int prev=0;
++  for(int t=0;t<15;t++) {
++    auto row=d.scores.data()+(16*t+prev)*16;
++    double peak=*std::max_element(row,row+16), total=0, weights[16];
++    for(int i=0;i<16;i++) total+=weights[i]=std::exp((row[i]-peak)/temp);
++    auto& law=dst.q.emplace_back();
++    int u=msa::ticket(rng,msa::mass), last=0;
++    double cdf=0;
++    for(int i=0;i<16;i++) {
++      int end=msa::boundary(cdf+=weights[i],total);
++      law.push_back({static_cast<uint64_t>(d.candidate_ids[t*16+i]),
++                     float(end-last)/msa::mass});
++      if(last<=u && u<end) prev=i;
++      last=end;
++    }
++    dst.tokens.push_back(law[prev].token);
++  }
++ }
++}
++
++namespace msa {
++template<class Output>
++void write_trace(const char* file, unsigned long long verifies, double ms,
++                 const char* mode, size_t n, const Output& out) {
++  if (auto f = std::fopen(file, "a")) {
++    for (auto& o : out.outputs) if (o) {
++      std::fprintf(f, "%llu %.6f %s %zu", verifies, ms, mode, n);
++      for (auto t : o->tokens) std::fprintf(f, " %llu", (unsigned long long)t);
++      std::fprintf(f, "\n");
++    }
++    std::fclose(f);
++  }
++}
++}
