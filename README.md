@@ -28,7 +28,8 @@ muse-inference serve
 ```
 
 - Default endpoint: `http://127.0.0.1:8000/v1` (change with `--port 8080`, local model with `--model /path/to/model.ptn`, custom draft with `--dflash-draft /path/to/dflash2.ptn`, target-only with `--no-dflash`).
-- With `--concurrency 2+`, single-owner rolling KV defaults off — lower `--context` accordingly.
+- `muse-inference pull glimmer` defaults to text-only `native-int4` (262K context, ~21.9 GiB VRAM) so 24 GiB cards do not eagerly load the 1.7 GiB GPU vision encoder. For multimodal use, run `muse-inference pull glimmer --variant native-int4-vision` (defaults to 131K context to fit within 24 GiB).
+- On desktop sessions sharing the same GPU, pass `--context 131072` (~20.2 GiB VRAM) if you want ~4 GiB free headroom. With `--concurrency 2+`, single-owner rolling KV defaults off — lower `--context` accordingly.
 
 ### Measured Performance (RX 7900 XTX 24 GiB, 262K Context, ABBA)
 
@@ -101,7 +102,8 @@ muse-inference serve
 ```
 
 - 기본 주소는 `http://127.0.0.1:8000/v1`입니다. 포트 변경은 `--port 8080`, 로컬 모델 경로는 `--model /path/to/model.ptn`, 별도 드래프트 지정은 `--dflash-draft /path/to/dflash2.ptn`, 드래프트 해제는 `--no-dflash`를 사용하세요.
-- `--concurrency 2` 이상으로 실행하면 단일 세션 전용 Rolling KV가 자동으로 꺼지므로 `--context`를 줄여 사용하세요.
+- `muse-inference pull glimmer` 기본값은 텍스트 전용 `native-int4`(262K · 약 21.9 GiB)로, 24 GiB 카드에서 1.7 GiB 비전 인코더가 GPU에 함께 올라가 OOM 나는 것을 방지합니다. 비전이 필요하면 `muse-inference pull glimmer --variant native-int4-vision`을 사용하세요(24 GiB 여유 확보를 위해 기본 131K 컨텍스트 적용).
+- 데스크톱(Wayland/브라우저 등)과 같은 GPU를 공유하며 여유 VRAM을 ~4 GiB 확보하고 싶다면 `--context 131072`(약 20.2 GiB)를 권장합니다. `--concurrency 2` 이상에서는 단일 세션 전용 Rolling KV가 자동으로 꺼지므로 `--context`를 줄여 사용하세요.
 
 ### 실측 성능 (RX 7900 XTX 24 GiB · 262K 컨텍스트 · ABBA)
 

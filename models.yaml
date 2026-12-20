@@ -68,13 +68,23 @@ glimmer_1_5:
           repo_id: *glimmer_1_5_repo
           revision: main
           directory: native-int4
+          files: [model.ptn, dflash2.ptn]
+          dflash: true
+          dflash_n_draft: 15
+          dflash_draft: dflash2.ptn
+          native_kv_storage: fp16
+          context: 262144
+        native-int4-vision:
+          repo_id: *glimmer_1_5_repo
+          revision: main
+          directory: native-int4
           files: [model.ptn, dflash2.ptn, vision/vision.ptn]
           vision: vision/vision.ptn
           dflash: true
           dflash_n_draft: 15
           dflash_draft: dflash2.ptn
           native_kv_storage: fp16
-          context: 262144
+          context: 131072
     metal:
       platform: darwin-arm64
       default_variant: metal-int4-text

@@ -629,7 +629,9 @@ def _follows_release_branch(source: ModelSource) -> bool:
 def _release_receipt(source: ModelSource, snapshot: Path) -> Path:
     # Selections and Hub refs can change independently. Only reuse digests verified for this
     # particular repo, commit and export, even if the user switches variants or clears their selection.
-    key = hashlib.sha256(json.dumps([source.repo_id, snapshot.name, source.directory]).encode()).hexdigest()
+    key = hashlib.sha256(
+        json.dumps([source.repo_id, snapshot.name, source.directory, sorted(source.files or ())]).encode()
+    ).hexdigest()
     return default_model_file().parent / "verified-exports" / f"{key}.json"
 
 
