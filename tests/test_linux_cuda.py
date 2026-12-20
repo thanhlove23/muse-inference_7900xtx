@@ -64,7 +64,7 @@ def test_macos_keeps_mlx_and_dflash_defaults(tmp_path, monkeypatch):
     assert "--dflash" in options
 
 
-@pytest.mark.parametrize(("system", "drafts"), [("Darwin", 7), ("Linux", 15)])
+@pytest.mark.parametrize(("system", "drafts"), [("Darwin", 15), ("Linux", 15)])
 def test_default_draft_count_follows_the_backend(tmp_path, monkeypatch, system, drafts):
     monkeypatch.setattr(platform, "system", lambda: system)
     # CUDA keeps DFlash off for a local model; Mac turns it on.
@@ -397,10 +397,10 @@ def rocm_wheel(tmp_path):
     provenance = {"backend": "rocm", "rocm_version": "10.0", "gpu_targets": "gfx942", "ggml_backend_dl": True}
     builds = iter(range(100))
 
-    def build(modules=("libggml-cpu-x64.so", "libggml-hip.so"), *, linked=(), worker=False, **kwargs):
+    def build(modules=("libggml-cpu-x64.so", "libggml-hip.so", "libmuse_mask.so"), *, linked=(), worker=False, **kwargs):
         directory = tmp_path / f"wheel-{next(builds)}"
         directory.mkdir()
-        libraries = {name: hip if name == "libggml-hip.so" or name in linked else ["-Wl,-rpath,$ORIGIN"] for name in modules}
+        libraries = {name: hip if name in ("libggml-hip.so", "libmuse_mask.so") or name in linked else ["-Wl,-rpath,$ORIGIN"] for name in modules}
         return fixture_wheel(directory, provenance, local="rocm10.0", libraries=libraries, worker=hip[1:] if worker else (),
                              **kwargs)
 

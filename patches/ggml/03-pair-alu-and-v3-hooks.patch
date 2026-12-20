@@ -1,0 +1,61 @@
+--- a/ggml/src/ggml-cuda/mmq.cu
++++ b/ggml/src/ggml-cuda/mmq.cu
+@@ -1,5 +1,10 @@
+ #include "common.cuh"
++#include "dispatch.h"
++bool muse_run(ggml_backend_cuda_context &, muse::Mode, const ggml_tensor *, const float *, float *, int, hipStream_t, muse::Decode = {});
++#define mul_mat_q muse_pair_q4k
+ #include "mmq.cuh"
++#undef mul_mat_q
++#include "pair.h"
+ #include "quantize.cuh"
+ #include "mmid.cuh"
+ 
+@@ -267,6 +272,25 @@
+         * src1_load_chunk_size;
+ 
+     if (!ids) {
++        static const auto mode = muse::parse(getenv("MUSE_PREFILL_MODE"));
++        if (mode != muse::Base && ne11 >= 64) {
++            static const long threshold = muse::minimum(getenv("MUSE_PREFILL_MIN_M"));
++            if (muse::eligible(mode, threshold, ne11, ne00, ne01, cc == GGML_CUDA_CC_RDNA3,
++                    src0->type == GGML_TYPE_Q4_K, prec_src1 == GGML_PREC_Q8, fusion, fallback, ids,
++                    ne02==1 && ne03==1 && ne12==1 && ne13==1 && ne2==1 && ne3==1,
++                    ggml_is_contiguous(src0) && ggml_is_contiguous(src1) && ggml_is_contiguous(dst)) &&
++                muse_run(ctx, mode, src0, src1_d, dst_d, ne11, stream)) return;
++        }
++        static const auto d=muse::decode_config(getenv("MUSE_DECODE_W4A16"),
++            getenv("MUSE_DECODE_W4A16_MIN_M"),getenv("MUSE_DECODE_W4A16_MAX_M"),
++            getenv("MUSE_DECODE_W4A16_MIN_N"),getenv("MUSE_DECODE_W4A16_PARTS"));
++        if (d.mode!=muse::DecodeMode::Off && ne11<=16 &&
++            muse::eligible_decode(d,ne11,ne00,ne01,cc==GGML_CUDA_CC_RDNA3,
++                src0->type==GGML_TYPE_Q4_K,prec_src1==GGML_PREC_Q8,fusion,ids,
++                ne02==1 && ne03==1 && ne12==1 && ne13==1 && ne2==1 && ne3==1,
++                ggml_is_contiguous(src0) && ggml_is_contiguous(src1) && ggml_is_contiguous(dst),
++                uintptr_t(src0->data)|uintptr_t(src1_d)|uintptr_t(dst_d)) &&
++            muse_run(ctx,muse::Decode16,src0,src1_d,dst_d,ne11,stream,d)) return;
+         const int ntj = (ne1 + J_best - 1) / J_best;
+ 
+         const size_t nbytes_src1_q8_1 = ne13*ne12 * ne11*ne10_padded * y_block_size/y_values_per_block + src1_q8_1_padding;
+@@ -307,7 +331,20 @@
+             ne02, ne12, s02, s12, s2,
+             ne03, ne13, s03, s13, s3,
+             ntj, J_best, fusion_device};
+-        ggml_cuda_mul_mat_q_switch_type(ctx, args, stream, prec_src1);
++        if (cc == GGML_CUDA_CC_RDNA3 && src0->type == GGML_TYPE_Q4_K && prec_src1 == GGML_PREC_Q8 &&
++            !fusion && !fallback && ne02 == 1 && ne03 == 1 && ne12 == 1 && ne13 == 1 &&
++            muse_pair_shape(ne00, ne01, ne11, J_best, nthreads_best)) {
++            if (ne00 == 6656) {
++                static const int logged = fprintf(stderr, "[pair] gate/up M=%lld J=128\n", (long long)ne11);
++                (void)logged;
++            } else {
++                static const int logged = fprintf(stderr, "[pair] down M=%lld J=128\n", (long long)ne11);
++                (void)logged;
++            }
++            launch_mul_mat_q<GGML_TYPE_Q4_K, 128, false, GGML_PREC_Q8, false>(ctx, args, stream);
++        } else {
++            ggml_cuda_mul_mat_q_switch_type(ctx, args, stream, prec_src1);
++        }
+         return;
+     }
+ 

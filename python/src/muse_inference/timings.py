@@ -4,6 +4,9 @@
 """Expose the serving adapter's per-turn HUD measurements on timed requests."""
 
 import json
+import os
+import sys
+import time
 from contextvars import ContextVar
 
 from starlette.datastructures import Headers, MutableHeaders
@@ -20,15 +23,42 @@ class RequestMetrics:
     def __init__(self, metrics, hud_enabled: bool):
         self.metrics = metrics
         self.hud_enabled = hud_enabled
+        self.log_turns = os.getenv("MUSE_LOG_TURNS", "1") != "0"
 
     def begin(self, session_id):
         scope = _request.get()
-        if scope is None and not self.hud_enabled:
+        if scope is None and not self.hud_enabled and not self.log_turns:
             return None
         turn = self.metrics.begin(session_id)
+        if self.log_turns:
+            print(
+                f"[Muse] {time.strftime('%H:%M:%S')} #{turn.number} start",
+                file=sys.stderr,
+                flush=True,
+            )
         if scope is not None:
             scope["muse_inference.turn"] = turn
         return turn
+
+    def finish(self, turn, state="done"):
+        if turn.ended is not None:
+            return
+        self.metrics.finish(turn, state)
+        if not self.log_turns:
+            return
+
+        def fmt(value, digits=0):
+            return "-" if value is None else f"{value:.{digits}f}"
+
+        ttft = None if turn.first_output is None else 1000 * (turn.first_output - turn.started)
+        print(
+            f"[Muse] {time.strftime('%H:%M:%S')} #{turn.number} {turn.state}"
+            f" prompt={fmt(turn.prompt_tokens)} cached={fmt(turn.reused_tokens)} out={fmt(turn.output_tokens)}"
+            f" prefill={fmt(turn.prefill_rate, 1)} tok/s decode={fmt(turn.decode_rate, 1)} tok/s"
+            f" TTFT={fmt(ttft)}ms total={turn.ended - turn.started:.2f}s",
+            file=sys.stderr,
+            flush=True,
+        )
 
     def __getattr__(self, name):
         return getattr(self.metrics, name)
@@ -43,7 +73,9 @@ class TimingHeaders:
             await self.app(scope, receive, send)
             return
         headers = Headers(scope=scope)
-        requested = [name for name in (TIMINGS_HEADER, LEGACY_TIMINGS_HEADER) if headers.get(name) == "1"]
+        requested = [
+            name for name in (TIMINGS_HEADER, LEGACY_TIMINGS_HEADER) if headers.get(name) == "1"
+        ]
         if not requested:
             await self.app(scope, receive, send)
             return
@@ -63,7 +95,9 @@ class TimingHeaders:
                         "prefill_tok_s": turn.prefill_rate,
                         "decode_tok_s": turn.decode_rate,
                     }
-                    timing = json.dumps({key: value for key, value in values.items() if value is not None})
+                    timing = json.dumps(
+                        {key: value for key, value in values.items() if value is not None}
+                    )
                     response = MutableHeaders(scope=message)
                     for name in requested:
                         response[name] = timing

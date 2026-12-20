@@ -1,0 +1,10 @@
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -452,6 +452,7 @@
+                 return ne11 <= MMVQ_MAX_BATCH_SIZE;
+         }
+     }
++    if (GGML_CUDA_CC_IS_RDNA3_0(cc) && type == GGML_TYPE_Q4_K) return ne11 <= 4;
+     return ne11 <= MMVQ_MAX_BATCH_SIZE;
+ }
+ 

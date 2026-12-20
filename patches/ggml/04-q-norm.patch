@@ -1,0 +1,64 @@
+--- a/ggml/src/ggml-cuda/norm.cu
++++ b/ggml/src/ggml-cuda/norm.cu
+@@ -184,6 +184,30 @@
+                 addc = add + add_sample * add_stride_sample + add_channel * add_stride_channel + add_row * add_stride_row;
+             }
+ 
++#ifdef GGML_USE_HIP
++            if constexpr (!do_vec && block_size == 32 && vpt == 4) {
++                // Reproduce the scalar 256-thread reduction: four nonempty waves,
++                // followed by XOR offsets 2 and 1. Keep the inputs in registers.
++                float vals[4], sums[4];
++#pragma unroll
++                for (int k = 0; k < 4; ++k) {
++                    const int col = tid + 32*k;
++                    vals[k] = col < ncols ? xc[col] : 0.0f;
++                    sums[k] = warp_reduce_sum<32>(vals[k]*vals[k]);
++                }
++                const float total = (sums[0] + sums[2]) + (sums[1] + sums[3]);
++                const float scale = rsqrtf(total / ncols + eps);
++#pragma unroll
++                for (int k = 0; k < 4; ++k) {
++                    const int col = tid + 32*k;
++                    if (col < ncols) {
++                        const int m = mul_ncols_packed.z == 1 ? 0 : fastmodulo(col, mul_ncols_packed);
++                        dstc[col] = scale * vals[k] * mulc[m];
++                    }
++                }
++                continue;
++            }
++#endif
+             if constexpr (do_vec) {
+                 const int      ncols4 = ncols / 4;
+                 const float4 * mul4   = (const float4 *) mulc;
+@@ -481,6 +505,30 @@
+             && ggml_cuda_is_aligned(add_t, 4*sizeof(T_add));
+     }
+ 
++#ifdef GGML_USE_HIP
++    if constexpr (do_multiply && !do_add && std::is_same_v<T, float>) {
++        static const bool enabled = [] {
++            const char * flag = getenv("GGML_HIP_RMSNORM_VEC_FIX");
++            return flag && strcmp(flag, "1") == 0;
++        }();
++        if (enabled && !vec && ncols > 0 && ncols <= 128 && ncols % 4 == 0 &&
++                GGML_CUDA_CC_IS_RDNA3_0(ggml_cuda_info().devices[ggml_cuda_get_device()].cc)) {
++            const uint64_t rows = uint64_t(blocks_num.x) * nchannels * nsamples;
++            if (rows >= 32768) {
++                static const bool logged = [ncols, rows] {
++                    if (getenv("GGML_HIP_GRAPH_FUSE_TRACE")) {
++                        fprintf(stderr, "HIP dispatch RMS32 prefill cols=%d rows=%llu\n",
++                                ncols, static_cast<unsigned long long>(rows));
++                    }
++                    return true;
++                }();
++                GGML_UNUSED(logged);
++            }
++            RMS_NORM_LAUNCH(32, 4, false);
++            return;
++        }
++    }
++#endif
+     const int n4 = ncols / 4;
+     if (vec) {
+         if (n4 <= 32) {

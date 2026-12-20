@@ -31,7 +31,7 @@ host = "127.0.0.1"
 port = 8000
 
 # Token limit per conversation. Must fit the exported model's context limit.
-context = 131072
+context = 262144
 
 # Reply limit for a request that sets neither max_tokens nor max_completion_tokens.
 # The server lowers it to the room left in the context, and an explicit request
@@ -39,7 +39,7 @@ context = 131072
 default_max_tokens = 16384
 
 # Concurrent sessions/requests. Higher values use more memory.
-concurrency = 4
+concurrency = 1
 
 # Reusable prompt-prefix snapshots; 0 disables caching.
 # On a GPU, greedy output can vary with the cache's state at near-ties, for text and
@@ -47,7 +47,7 @@ concurrency = 4
 # The bundled chat templates add the server's current date to the system prompt, and
 # --concurrency changes how prompts are chunked, so compare runs from the same day
 # with the same settings.
-prefix_cache_entries = 8
+prefix_cache_entries = 2
 
 # Capture the first prompt of each session ("initial") or every turn ("every").
 # "every" helps retries and revisiting earlier turns. Ignored when caching is disabled.
@@ -56,7 +56,7 @@ prefix_cache_entries = 8
 prefix_checkpoint_prompt_end = "every"
 
 # Draft proposals per step when DFlash is enabled. 0 uses the exported maximum.
-dflash_n_draft = 7
+dflash_n_draft = 15
 
 
 # Default decoding mode for a local .pte. A pulled model supplies its own mode;
@@ -87,8 +87,7 @@ device_optimized_linears = true
 dflash = false
 
 # Draft proposals per step when DFlash is on: 15 is the most the CUDA 16-row
-# DFlash verify block takes. Mac keeps the top-level 7. This table applies on any
-# Linux host, so a local .ptn there gets 15 too; the native catalog variants set 7.
+# DFlash verify block takes. The Linux table also applies to local .ptn files.
 dflash_n_draft = 15
 
 # Use all Helion prefill kernels in a CUDA model on a matching GPU.

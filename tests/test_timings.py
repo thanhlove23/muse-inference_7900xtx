@@ -13,7 +13,7 @@ def test_concurrent_completions_return_their_own_worker_stats():
     class Metrics:
         def begin(self, session_id):
             return SimpleNamespace(
-                started=2, first_output=2.25, ended=None, prefill_rate=None, decode_rate=None
+                number=1, started=2, first_output=2.25, ended=None, prefill_rate=None, decode_rate=None
             )
 
     metrics = RequestMetrics(Metrics(), hud_enabled=False)

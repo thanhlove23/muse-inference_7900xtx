@@ -59,7 +59,7 @@ def test_toolchain_reads_the_rocm_root(build, rocm):
     targets = runpy.run_path(str(ROOT / "packaging/rocm.py"))["GPU_TARGETS"]
     assert toolchain["root"] == rocm.resolve() and toolchain["clang"] == rocm.resolve() / "llvm/bin/clang++"
     assert toolchain["version"] == "10.0" and toolchain["targets"] == targets and toolchain["flags"] == "--offload-compress"
-    assert len(targets.split(";")) == 23 and "gfx942" in targets.split(";")
+    assert targets == "gfx1100"
     assert toolchain["builtins"].name == "libclang_rt.builtins-x86_64.a"
 
 
@@ -190,7 +190,7 @@ def built(tmp_path, monkeypatch):
     tree = tmp_path / "build"
     backends = tree / "executorch/backends/native/runtime/engine/ggml/ggml/backends"
     backends.mkdir(parents=True)
-    for name in ("libggml-cpu-x64.so", "libggml-cpu-haswell.so", "libggml-hip.so", "libggml-rpc-unused.txt"):
+    for name in ("libggml-cpu-x64.so", "libggml-cpu-haswell.so", "libggml-hip.so", "libmuse_mask.so", "libggml-rpc-unused.txt"):
         (backends / name).write_bytes(name.encode())
     (tree / "CMakeCache.txt").write_text(f"CMAKE_BUILD_TYPE:STRING=Release\nNATIVE_GGML_BACKEND_DIR:INTERNAL={backends}\n")
     worker = tree / "examples/models/muse-glimmer-batching/muse_glimmer_batching_worker"
@@ -212,7 +212,7 @@ def test_payload_gathers_the_worker_modules_provenance_and_licenses(build, built
     payload = tree / "examples/models/muse-glimmer-rocm"
     build["collect_rocm_payload"](tree, worker, payload, metadata, licenses)
     assert sorted(path.name for path in payload.iterdir()) == sorted(
-        ["muse_glimmer_batching_worker", "libggml-cpu-haswell.so", "libggml-cpu-x64.so", "libggml-hip.so", "licenses", "payload.json"]
+        ["muse_glimmer_batching_worker", "libggml-cpu-haswell.so", "libggml-cpu-x64.so", "libggml-hip.so", "libmuse_mask.so", "licenses", "payload.json"]
     )
     assert json.loads((payload / "payload.json").read_text()) == metadata
     assert (payload / "licenses/zlib/LICENSE").read_text() == "zlib"

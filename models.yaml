@@ -71,9 +71,10 @@ glimmer_1_5:
           files: [model.ptn, dflash2.ptn, vision/vision.ptn]
           vision: vision/vision.ptn
           dflash: true
-          dflash_n_draft: 7
+          dflash_n_draft: 15
           dflash_draft: dflash2.ptn
-          native_kv_storage: q4_1
+          native_kv_storage: fp16
+          context: 262144
     metal:
       platform: darwin-arm64
       default_variant: metal-int4-text

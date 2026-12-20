@@ -1,0 +1,955 @@
+--- a/backends/native/llm/batching/native_executor.cpp
++++ b/backends/native/llm/batching/native_executor.cpp
+@@ -226,6 +226,7 @@
+     cache::CacheConfig cache_config{
+         .capacity = config.max_sessions * state->max_session_tokens,
+         .kv_dtype = static_cast<int>(kv_dtype),
++        .max_write = state->max_step_tokens,
+         .layer_storage = std::move(config.layer_storage),
+         .kv_quant_impl = config.kv_quant_impl};
+     if (const auto initial = config.offgraph_initial_capacity) {
+--- a/backends/native/llm/dflash/DFlashDraft.cpp
++++ b/backends/native/llm/dflash/DFlashDraft.cpp
+@@ -226,6 +226,9 @@
+ 
+   cache::CacheConfig cfg;
+   cfg.capacity = capacity;
++  // One rolling writer appends the context and a temporary verification block.
++  cfg.max_write = static_cast<int>(std::min<int64_t>(
++      capacity, state->max_context + state->block));
+   cfg.kv_dtype = static_cast<int>(half ? ScalarType::Half : ScalarType::Float);
+   auto built = cache::CacheFactory::global().build(
+       cache_backend_id, cache::kind::kBatchedCell, *geometry, cfg);
+--- a/backends/native/runtime/engine/ggml/GgmlCache.h
++++ b/backends/native/runtime/engine/ggml/GgmlCache.h
+@@ -6,6 +6,7 @@
+ 
+ #pragma once
+ 
++#include <array>
+ #include <cstddef>
+ #include <cstdint>
+ #include <functional>
+@@ -199,9 +200,9 @@
+ };
+ 
+ // The off-graph KV cache of many sequences for the ggml engine: the neutral
+-// CellCache over a GgmlKvPool whose rows are its cells, every layer growing
+-// toward the pool's capacity. A step's cells and masks come from place_step; a
+-// windowed layer keeps every cell and its mask narrows to the window. With a
++// CellCache over a GgmlKvPool. By default every layer grows toward capacity.
++// In rolling mode only windowed layers have fixed physical rows;
++// place_step supplies each window's own write indices and mask. With a
+ // DFlash geometry, a step's queries are only its query_rows, and attention
+ // within a sequence is non-causal. Like CellCache, it is not thread-safe:
+ // executables bound to one cache must be serialized.
+@@ -218,6 +219,11 @@
+   GgmlCellCache(const GgmlCellCache&) = delete;
+   GgmlCellCache& operator=(const GgmlCellCache&) = delete;
+ 
++  void clear() override;
++  bool declare_step(const std::vector<int32_t>& seq_ids) override;
++  std::optional<int32_t> seq_clone(int32_t src, std::optional<int> upto) override;
++  bool seq_rm(int32_t seq_id) override;
++
+   GgmlKvPool& pool() {
+     return pool_;
+   }
+@@ -232,6 +238,15 @@
+   void* face(executorch::extension::llm::cache::FaceId id) override;
+ 
+  private:
++  struct Snapshot {
++    int end;
++    int floor;
++    std::vector<uint8_t> bytes;
++  };
++  std::shared_ptr<Snapshot> capture(int end);
++  void transfer(Snapshot& image, bool restore);
++  std::array<std::shared_ptr<Snapshot>, kMaxSeqs> saved_{};
++  int active_ = -1;
+   GgmlKvPool pool_;
+   bool block_queries_;
+ };
+--- a/backends/native/runtime/engine/ggml/GgmlCache.cpp
++++ b/backends/native/runtime/engine/ggml/GgmlCache.cpp
+@@ -11,6 +11,7 @@
+ #include <executorch/backends/native/runtime/engine/ggml/GgmlCache.h>
+ 
+ #include <algorithm>
++#include <cstdlib>
+ #include <cstdint>
+ #include <exception>
+ #include <limits>
+@@ -148,6 +149,11 @@
+       types_(std::move(types)),
+       initial_rows_(std::clamp(initial_rows, 1, capacity)),
+       capacity_(capacity) {
++  // An all-ring draft already has its full storage. Growing its logical
++  // extent must not allocate a second identical pool or invalidate graphs.
++  if (std::all_of(ring_rows_.begin(), ring_rows_.end(), [](int n) { return n > 0; })) {
++    initial_rows_ = capacity_;
++  }
+   if (types_.size() != geometry_.layers.size()) {
+     throw std::invalid_argument("ggml cache: one storage type per layer");
+   }
+@@ -524,11 +530,129 @@
+           layer_types(geometry, cfg),
+           cfg.initial_capacity,
+           cfg.capacity,
+-          std::vector<int>(geometry.layers.size(), 0)),
++          [&] {
++            const char* opt = std::getenv("MUSE_LOCAL_ROLLING_KV");
++            if (!opt || std::string_view(opt) != "1") {
++              return std::vector<int>(geometry.layers.size(), 0);
++            }
++            if (!cfg.max_write) {
++              throw std::invalid_argument("rolling KV requires bounded writes");
++            }
++            auto rows = enable_rolling(*cfg.max_write);
++            const auto local = std::find_if(rows.begin(), rows.end(), [](int n) { return n > 0; });
++            if (local != rows.end()) {
++              ET_LOG(Info, "rolling KV: first local layer %d rows, max write %d, global capacity %d",
++                     *local, *cfg.max_write, cfg.capacity);
++            }
++            return rows;
++          }()),
+       block_queries_(geometry.dflash_block_size.has_value()) {
+   if (block_queries_) {
+     mask_query_rows_only();
+-  }
++  } else if (const char* opt = std::getenv("MUSE_EXPERIMENT_SWA_SLICE");
++             opt != nullptr && std::string_view(opt) == "1") {
++    compact_window_masks();
++  }
++}
++
++// Snapshots live on the host. Global K/V stays shared via CellCache owners.
++std::shared_ptr<GgmlCellCache::Snapshot> GgmlCellCache::capture(int end) {
++  if (!pool_.storage()) {
++    throw std::logic_error("rolling KV: no storage to snapshot");
++  }
++  auto image = std::make_shared<Snapshot>();
++  image->end = end;
++  image->floor = rewind_floor_[active_];
++  size_t size = 0;
++  for (const auto& layer : pool_.storage()->layers) {
++    if (!layer.ring) continue;
++    const int count = std::min(end, layer.window);
++    // Saving W instead of W-1 also permits replaying the last prompt token.
++    if (end > count) image->floor = std::max(image->floor, end - 1);
++    for (auto* t : {layer.k, layer.v}) {
++      size += count * t->nb[1] * t->ne[2];
++    }
++  }
++  image->bytes.resize(size);
++  transfer(*image, false);
++  return image;
++}
++
++void GgmlCellCache::transfer(Snapshot& image, bool restore) {
++  size_t offset = 0;
++  for (const auto& layer : pool_.storage()->layers) {
++    if (!layer.ring) continue;
++    for (auto* t : {layer.k, layer.v}) {
++      const int rows = static_cast<int>(t->ne[1]);
++      for (int h = 0; h < t->ne[2]; ++h) {
++        int p = std::max(0, image.end - layer.window);
++        while (p < image.end) {
++          const int slot = p % rows;
++          const int n = std::min(image.end - p, rows - slot);
++          const size_t at = h * t->nb[2] + slot * t->nb[1];
++          const size_t bytes = n * t->nb[1];
++          auto* data = image.bytes.data() + offset;
++          if (restore) {
++            ggml_backend_tensor_set(t, data, at, bytes);
++          } else {
++            ggml_backend_tensor_get(t, data, at, bytes);
++          }
++          offset += bytes;
++          p += n;
++        }
++      }
++    }
++  }
++}
++
++std::optional<int32_t> GgmlCellCache::seq_clone(
++    int32_t src,
++    std::optional<int> upto) {
++  if (!rolling() || upto == 0) return CellCache::seq_clone(src, upto);
++  const int end = upto.value_or(pos(src));
++  if (end <= 0 || end > pos(src) || end < rewind_floor_[src]) {
++    return std::nullopt;
++  }
++  // Capture before reserving an id: allocation failure must not leak owners.
++  auto image = src == active_ ? capture(end) : saved_[src];
++  if (!image || end < image->floor) return std::nullopt;
++  auto dst = CellCache::seq_clone(src, end);
++  if (dst) {
++    rewind_floor_[*dst] = image->floor;
++    saved_[*dst] = std::move(image);
++  }
++  return dst;
++}
++
++bool GgmlCellCache::declare_step(const std::vector<int32_t>& ids) {
++  if (!CellCache::declare_step(ids)) return false;
++  if (!rolling() || active_ == ids.front()) return true;
++  const int next = ids.front();
++  if (pos(next) && !saved_[next]) {
++    throw std::logic_error("rolling KV: missing prefix snapshot");
++  }
++  if (active_ >= 0 && pos(active_)) {
++    auto image = capture(pos(active_));
++    rewind_floor_[active_] = image->floor;
++    saved_[active_] = std::move(image);
++  }
++  if (pos(next)) transfer(*saved_[next], true);
++  saved_[next].reset();
++  active_ = next;
++  return true;
++}
++
++bool GgmlCellCache::seq_rm(int32_t id) {
++  if (!CellCache::seq_rm(id)) return false;
++  saved_[id].reset();
++  if (id == active_) active_ = -1;
++  return true;
++}
++
++void GgmlCellCache::clear() {
++  CellCache::clear();
++  saved_.fill(nullptr);
++  active_ = -1;
+ }
+ 
+ void* GgmlCellCache::face(cache::FaceId id) {
+--- a/backends/native/runtime/engine/ggml/GgmlExecutor.cpp
++++ b/backends/native/runtime/engine/ggml/GgmlExecutor.cpp
+@@ -6,7 +6,11 @@
+ 
+ #include <executorch/backends/native/runtime/engine/ggml/GgmlExecutor.h>
+ 
++#if defined(__linux__)
++#include <dlfcn.h>
++#endif
+ #include <algorithm>
++#include <cstdlib>
+ #include <array>
+ #include <cctype>
+ #include <cmath>
+@@ -151,6 +155,9 @@
+ struct KeyRanges {
+   std::vector<int64_t> extents;
+   std::unordered_map<ValueId, int64_t> starts;
++
++  // Physical K/V view offsets are part of graph identity, including replay.
++  std::unordered_map<int, int64_t> cell_window_starts;
+ 
+   bool operator==(const KeyRanges&) const = default;
+ };
+@@ -771,9 +778,44 @@
+         std::max(state_.compute_buffer_peak_bytes, bytes);
+   }
+ 
++  void fill_cell_masks(const GraphInstance& instance) {
++    const auto& slots = *instance.offgraph;
++    std::vector<muse_mask::Target> targets;
++    for (const auto& group : slots.groups) {
++      auto* t = instance.uploads[group.mask].tensor;
++      if (!t->buffer) continue; // pruned input
++      if (!t->data || t->type != GGML_TYPE_F16 || !ggml_is_contiguous(t) ||
++          t->ne[0] != group.keys || ggml_nelements(t) != slots.queries * group.keys ||
++          ggml_backend_buffer_get_type(t->buffer) != ggml_backend_dev_buffer_type(gpu_device_)) {
++        throw std::logic_error("ggml: unexpected HIP mask allocation");
++      }
++      const bool ring = offgraph_cache_.layers.at(group.layer).ring;
++      targets.push_back({t->data, int(group.first_key), int(group.keys), int(group.window),
++                         ring ? int(group.first_key + group.keys) : 0});
++    }
++    if (targets.empty()) return;
++    kv_cache_.cells->mask_metadata(mask_metadata_);
++    const int used = kv_cache_.cells->used_end();
++    if (slots.tokens != slots.queries || mask_metadata_.size() != size_t(used + slots.queries)) {
++      throw std::logic_error("ggml: invalid GPU mask metadata");
++    }
++    const int rc = mask_fill_(mask_device_, mask_metadata_.data(), used,
++                              int(slots.queries), targets.data(), int(targets.size()));
++    if (rc) throw std::runtime_error("ggml: HIP mask error " + std::to_string(rc));
++    if (!mask_reported_ && slots.queries >= 128) {
++      std::fprintf(stderr, "[gpu-mask] HIP fill completed device=%d groups=%zu\n",
++                   mask_device_, targets.size());
++      mask_reported_ = true;
++    }
++  }
++
+   void run(const GraphInstance& instance) {
+     ggml_backend_sched_t scheduler = state_.scheduler.get();
++    const bool generate = instance.offgraph && offgraph_step_ && offgraph_step_->gpu_mask;
+     for (const Upload& upload : instance.uploads) {
++      if (generate && std::ranges::any_of(instance.offgraph->groups, [&](const auto& g) {
++            return &upload == &instance.uploads[g.mask];
++          })) continue;
+       if (upload.tensor->buffer == nullptr) {
+         continue;
+       }
+@@ -789,6 +831,7 @@
+       ggml_backend_tensor_set(
+           rows.index, index.data(), 0, index.size() * sizeof(int32_t));
+     }
++    if (generate) fill_cell_masks(instance);
+     const ggml_status status =
+         ggml_backend_sched_graph_compute(scheduler, instance.graph);
+     if (status != GGML_STATUS_SUCCESS) {
+@@ -880,6 +923,23 @@
+     f16_kv_caches_ = !options_.f32_gpu_kv_cache_for_testing &&
+         (registry == "CUDA" || registry == "ROCm");
+     gpu_device_ = device;
++#if defined(__linux__)
++    const char* flag = std::getenv("MUSE_EXPERIMENT_GPU_MASK");
++    if (registry == "ROCm" && flag && std::strcmp(flag, "1") == 0) {
++      // The pinned ROCm backend names devices ROCm<HIP ordinal>.
++      const std::string name = ggml_backend_dev_name(device);
++      for (int i = 0; i < 64; ++i) {
++        if (name != "ROCm" + std::to_string(i)) continue;
++        static void* module = dlopen("libmuse_mask.so", RTLD_NOW | RTLD_LOCAL);
++        if (module) {
++          mask_fill_ = reinterpret_cast<muse_mask::Fill>(dlsym(module, "muse_mask_fill_v2"));
++          mask_device_ = i;
++        }
++        break;
++      }
++      if (!mask_fill_) std::fprintf(stderr, "[gpu-mask] unavailable, using CPU masks\n");
++    }
++#endif
+     // A failed setup publishes nothing, so a later compile starts it over.
+     if (state_.backends.empty()) {
+       std::vector<ggml_backend_ptr> backends;
+@@ -3063,6 +3123,19 @@
+     }
+     if (valid(offgraph_position_)) {
+       // The cache rows the step reads, bucketed like masks.
++      if (kv_cache_.cells != nullptr && kv_cache_.cells->compact_windows_enabled() && !offgraph_cache_.block_queries &&
++          offgraph_step_->positions.size() > 1) {
++        std::unordered_set<int> seen;
++        for (size_t layer = 0; layer < offgraph_cache_.layers.size(); ++layer) {
++          const auto& info = offgraph_cache_.layers[layer];
++          if (!info.window || !seen.insert(info.window).second) continue;
++          const auto& positions = offgraph_step_->positions;
++          const cache::CellStep* placed = kv_cache_.cells->place_step(
++              static_cast<int>(layer), positions.data(), static_cast<int>(positions.size()));
++          if (!placed) throw std::logic_error("ggml: missing placed cell step");
++          if (placed->mask_begin != 0) out.cell_window_starts.emplace(info.window, placed->mask_begin);
++        }
++      }
+       const int64_t needed = offgraph_step_->rows;
+       out.extents.push_back(std::min<int64_t>(
+           offgraph_storage_->rows,
+@@ -3164,6 +3237,7 @@
+   }
+ 
+   struct OffGraphStep {
++    bool gpu_mask = false;
+     // Per token, its logical position.
+     std::vector<int32_t> positions;
+     // Cache rows the step reads, which storage must hold.
+@@ -3197,6 +3271,8 @@
+       step.positions.push_back(static_cast<int32_t>(position));
+     }
+     if (kv_cache_.cells != nullptr) {
++      step.gpu_mask = mask_fill_ && !kv_cache_.cells->block_queries() &&
++          step.positions.size() > 1 && kv_cache_.cells->defer_masks();
+       // Placing the step claims its cells for every layer of the forward.
+       const cache::CellStep* placed = kv_cache_.cells->place_step(
+           0, step.positions.data(), static_cast<int>(step.positions.size()));
+@@ -3205,7 +3281,8 @@
+             "ggml: the cell cache refused the step: declare it first, with "
+             "positions continuing each sequence and room in the pool");
+       }
+-      step.rows = placed->read_len;
++      // Layer zero may be a fixed-size local ring, not the global pool.
++      step.rows = kv_cache_.cells->used_end();
+       return step;
+     }
+     step.rows = checked_sequence_step(step.positions);
+@@ -3337,7 +3414,8 @@
+           group.layer,
+           offgraph_step_->positions.data(),
+           static_cast<int>(slots.tokens));
+-      if (step == nullptr || step->read_len > group.keys ||
++      if (step == nullptr || step->mask_begin != group.first_key ||
++          step->read_len > group.first_key + group.keys ||
+           static_cast<int64_t>(step->cells.size()) != slots.tokens) {
+         throw std::logic_error("ggml: the cell step does not fit the graph");
+       }
+@@ -3348,9 +3426,16 @@
+             " query rows, but the declared DFlash step queries " +
+             std::to_string(step->query_rows.size()));
+       }
++      if (group.first_key && std::getenv("MUSE_EXPERIMENT_SWA_TRACE")) {
++        std::fprintf(stderr, "[swa-mask] q=%lld local=%d read=%d first=%lld view=%lld f16_bytes=%lld\n",
++            static_cast<long long>(slots.queries),group.window,step->read_len,
++            static_cast<long long>(group.first_key),static_cast<long long>(group.keys),
++            static_cast<long long>(slots.queries*group.keys*2));
++      }
+       std::vector<uint8_t>& rows = instance.uploads[group.rows].bytes;
+       rows.resize(step->cells.size() * sizeof(int32_t));
+       std::memcpy(rows.data(), step->cells.data(), rows.size());
++      if (offgraph_step_->gpu_mask) continue;
+       std::vector<uint8_t>& mask = instance.uploads[group.mask].bytes;
+       mask.resize(
+           static_cast<size_t>(slots.queries * group.keys) *
+@@ -3359,10 +3444,11 @@
+       for (int64_t i = 0; i < slots.queries; ++i) {
+         const int64_t row =
+             block_queries && !step->query_rows_only ? step->query_rows[i] : i;
+-        const uint8_t* bits = step->mask_bits.data() + row * step->read_len;
++        const int64_t used = step->read_len - group.first_key;
++        const uint8_t* bits = step->mask_bits.data() + row * used;
+         for (int64_t j = 0; j < group.keys; ++j) {
+           bias[i * group.keys + j] =
+-              j < step->read_len && bits[j] != 0 ? attend : masked;
++              j < used && bits[j] != 0 ? attend : masked;
+         }
+       }
+     }
+@@ -3650,6 +3736,10 @@
+   ggml_backend_t primary_backend_ = nullptr;
+   bool f32_accumulation_ = false;
+   bool f16_kv_caches_ = false;
++  muse_mask::Fill mask_fill_ = nullptr;
++  int mask_device_ = -1;
++  bool mask_reported_ = false;
++  std::vector<muse_mask::Cell> mask_metadata_;
+   ggml_backend_dev_t gpu_device_ = nullptr;
+   std::vector<CachedGraph> cached_graphs_;
+   // The graph at the largest inputs and full key extents, reserved in the
+@@ -3780,6 +3870,7 @@
+   OffGraphCacheBinding offgraph_cache = offgraph_cache_;
+   if (valid(offgraph_position_)) {
+     offgraph_cache.keys = key_ranges.extents.back();
++    offgraph_cache.window_starts = key_ranges.cell_window_starts;
+   }
+   GraphBuilder builder = graph_builder(
+       std::move(truncated),
+--- a/backends/native/runtime/engine/ggml/GgmlGraphBuilder.h
++++ b/backends/native/runtime/engine/ggml/GgmlGraphBuilder.h
+@@ -121,6 +121,8 @@
+   // A DFlash cell cache: q holds only the step's query_rows, at most the K/V
+   // rows it writes.
+   bool block_queries = false;
++  // Per-window proven masked physical prefix. Always absent on full/ring/DFlash.
++  std::unordered_map<int, int64_t> window_starts;
+ };
+ 
+ // Uploads of a graph's off-graph attention, which the executor fills from the
+@@ -135,6 +137,7 @@
+     // F16 [queries, keys]: additive mask of the rows each query attends.
+     size_t mask = 0;
+     int64_t keys = 0;
++    int64_t first_key = 0;
+   };
+   // K/V rows the step writes.
+   int64_t tokens = 0;
+--- a/backends/native/runtime/engine/ggml/GgmlLowerAttention.cpp
++++ b/backends/native/runtime/engine/ggml/GgmlLowerAttention.cpp
+@@ -687,7 +687,14 @@
+         "ggml: update_and_attend layer " + std::to_string(layer) +
+         " K/V shape disagrees with the cache geometry");
+   }
+-  const int64_t keys = ring ? k_cache->ne[1] : offgraph_cache_->keys;
++  const int64_t full_keys = ring ? k_cache->ne[1] : offgraph_cache_->keys;
++  const auto begin = offgraph_cache_->window_starts.find(window);
++  const int64_t first_key = begin == offgraph_cache_->window_starts.end() ? 0 : begin->second;
++  if (first_key < 0 || first_key >= full_keys ||
++      (first_key && (window == 0 || offgraph_cache_->block_queries))) {
++    throw std::logic_error("ggml: invalid compact attention window");
++  }
++  const int64_t keys = full_keys - first_key;
+   ggml_context* ctx = instance_.context.get();
+   if (!instance_.offgraph) {
+     instance_.offgraph = OffGraphUploads{.tokens = tokens, .queries = queries};
+@@ -713,11 +720,12 @@
+         .layer = static_cast<int>(layer),
+         .rows = instance_.uploads.size(),
+         .mask = instance_.uploads.size() + 1,
+-        .keys = keys});
++        .keys = keys,
++        .first_key = first_key});
+     instance_.uploads.push_back(Upload{.tensor = rows});
+     instance_.uploads.push_back(Upload{.tensor = mask});
+     group = groups.end() - 1;
+-  } else if (group->keys != keys) {
++  } else if (group->keys != keys || group->first_key != first_key) {
+     throw std::runtime_error(
+         "ggml: update_and_attend layers with one window must hold the same "
+         "rows");
+@@ -755,7 +763,7 @@
+         cache->ne[2],
+         cache->nb[1],
+         cache->nb[2],
+-        0);
++        static_cast<size_t>(first_key) * cache->nb[1]);
+   };
+   ggml_tensor* k = write(k_cache, key.tensor);
+   ggml_tensor* v = write(v_cache, val.tensor);
+--- a/examples/models/muse-glimmer/runtime/runners/batching_bootstrap.cpp
++++ b/examples/models/muse-glimmer/runtime/runners/batching_bootstrap.cpp
+@@ -13,6 +13,8 @@
+ #include <pytorch/tokenizers/hf_tokenizer.h>
+ #include <algorithm>
+ #include <chrono>
++#include <cstdlib>
++#include <string_view>
+ #include <initializer_list>
+ #include <limits>
+ #include <mutex>
+@@ -272,6 +274,12 @@
+         "required model/tokenizer or bounded batching limits are invalid");
+   }
+   serving::ServingRuntimeConfig serving;
++  // Physical prefix slots are snapshots, not concurrent rolling writers.
++  if (const char* opt = std::getenv("MUSE_LOCAL_ROLLING_KV");
++      opt && std::string_view(opt) == "1" && FLAGS_backend == "native" &&
++      FLAGS_max_sessions != 1) {
++    throw std::invalid_argument("rolling KV requires --max_sessions=1");
++  }
+   serving.max_sessions = FLAGS_max_sessions;
+   serving.max_requests = FLAGS_max_inflight_requests;
+   serving.reject_truncated_completion = reject_truncated_completion;
+--- a/extension/llm/cache/cell_cache.h
++++ b/extension/llm/cache/cell_cache.h
+@@ -14,6 +14,7 @@
+ // on one flat axis, sequence identity supplied out-of-band by declare_step.
+ // Tensor-free; the byte layer holds the pools and applies what it is given.
+ 
++#include <executorch/extension/llm/cache/gpu_mask.h>
+ #include <array>
+ #include <cstdint>
+ #include <map>
+@@ -27,13 +28,13 @@
+ namespace llm {
+ namespace cache {
+ 
+-// Integer-only handoff to the byte layer, covering the whole forward: a cell
+-// means the same token in every layer's pool.
++// Integer-only handoff to the byte layer. Cell indices are physical slots
++// within this window's pool; a rolling layer does not use global row indices.
+ struct ET_EXPERIMENTAL CellStep {
+   int length;
+   int read_len; // the window is cells [0, read_len)
+   std::vector<int32_t> cells; // cell per written K/V token
+-  std::vector<uint8_t> mask_bits; // [length, read_len], 1 = attend
++  std::vector<uint8_t> mask_bits; // [mask rows, read_len - mask_begin], 1 = attend
+   // Full-mask rows to use as queries, in first-owner-appearance block order.
+   // Empty for ordinary attention, which uses every row.
+   std::vector<int32_t> query_rows;
+@@ -41,6 +42,8 @@
+   // masking token query_rows[i]. Set under DFlash by a cache that asked for
+   // it (CellCache::mask_query_rows_only); otherwise every token has a row.
+   bool query_rows_only = false;
++  // Physical columns below this offset were proved masked for every query.
++  int32_t mask_begin = 0;
+ };
+ 
+ // Backend face of the cell layout. The step's first layer places its tokens and
+@@ -87,13 +90,21 @@
+   std::optional<int32_t> seq_clone(int32_t src, std::optional<int> upto)
+       override;
+   bool seq_rm(int32_t seq_id) override;
+-  // Always succeeds for a live sequence: a windowed layer here narrows the
+-  // mask over cells that are still present, so no position is unrecoverable.
++  // Rolling layers reject a rewind beyond resident history, except reset.
+   bool rewind(int32_t seq_id, int position) override;
+   int pos(int32_t seq_id) const override;
+ 
++  // Only ordinary attention can delegate its mask for this forward.
++  bool defer_masks() {
++    if (placed_ || !declared_ || dflash_block_size_) return false;
++    deferred_ = true;
++    return true;
++  }
++  void mask_metadata(std::vector<muse_mask::Cell>& out) const;
++
+   int free_cells() const;
+   int used_end() const;
++  bool compact_windows_enabled() const { return compact_windows_; }
+ 
+   // -- CellStepper -------------------------------------------------------
+ 
+@@ -117,6 +128,12 @@
+ 
+   // Under DFlash, build each step's mask for its query rows alone (see
+   // CellStep::query_rows_only), for a byte layer that reads no other row.
++  void compact_window_masks() { compact_windows_ = true; }
++  // One writer per forward. Inactive prefixes live in the byte layer.
++  std::vector<int> enable_rolling(int max_write);
++  bool rolling() const { return rolling_write_limit_ != 0; }
++  std::array<int, kMaxSeqs> rewind_floor_{};
++
+   void mask_query_rows_only() {
+     query_rows_only_ = true;
+   }
+@@ -170,9 +187,10 @@
+   // Query i attends cell j iff j is occupied, shares a sequence with i, is no
+   // newer than i, and on a windowed layer no older than its window. The step's
+   // cells are already placed, so a query sees itself and its earlier tokens.
+-  std::vector<uint8_t> build_mask(int window) const;
++  int mask_begin_for(int window) const;
++  std::vector<uint8_t> build_mask(int window, int begin) const;
+   // The mask row of the step's token `i`: `used_end_` bytes at `row`.
+-  void build_mask_row(int window, int i, uint8_t* row) const;
++  void build_mask_row(int window, int i, uint8_t* row, int begin = 0) const;
+ 
+   int capacity_;
+   const std::optional<int> dflash_block_size_;
+@@ -193,6 +211,10 @@
+   bool declared_ = false;
+   bool placed_ = false;
+   bool query_rows_only_ = false;
++  bool deferred_ = false;
++  bool compact_windows_ = false;
++  std::map<int, int> ring_rows_;
++  int rolling_write_limit_ = 0;
+ };
+ 
+ } // namespace cache
+--- a/extension/llm/cache/cell_cache.cpp
++++ b/extension/llm/cache/cell_cache.cpp
+@@ -36,7 +36,23 @@
+   return capacity_;
+ }
+ 
++std::vector<int> CellCache::enable_rolling(int max_write) {
++  std::vector<int> sizes;
++  for (int window : windows_) {
++    if (window > 0) {
++      // Pad for the HIP attention key tiles; all queries share one write.
++      const int64_t needed = int64_t{window} + max_write - 1;
++      ring_rows_[window] =
++          std::min<int64_t>(capacity_, (needed + 255) / 256 * 256);
++      rolling_write_limit_ = max_write;
++    }
++    sizes.push_back(window > 0 ? ring_rows_.at(window) : 0);
++  }
++  return sizes;
++}
++
+ void CellCache::clear() {
++  rewind_floor_.fill(0);
+   std::fill(pos_.begin(), pos_.end(), -1);
+   std::fill(owners_.begin(), owners_.end(), 0);
+   info_.fill(SeqInfo{});
+@@ -52,11 +68,14 @@
+ // -- BatchControl ------------------------------------------------------------
+ 
+ bool CellCache::declare_step(const std::vector<int32_t>& seq_ids) {
+-  if (seq_ids.empty() || !has_room(static_cast<int>(seq_ids.size()))) {
++  if (seq_ids.empty() || !has_room(static_cast<int>(seq_ids.size())) ||
++      (rolling_write_limit_ &&
++       seq_ids.size() > static_cast<size_t>(rolling_write_limit_))) {
+     return false;
+   }
+   for (int32_t seq_id : seq_ids) {
+-    if (!valid_seq(seq_id) || !live(seq_id)) {
++    if (!valid_seq(seq_id) || !live(seq_id) ||
++        (rolling() && seq_id != seq_ids.front())) {
+       return false;
+     }
+   }
+@@ -103,7 +122,9 @@
+ std::optional<int32_t> CellCache::seq_clone(
+     int32_t src,
+     std::optional<int> upto) {
+-  if (!valid_seq(src) || info_[src].count == 0) {
++  if (!valid_seq(src) || info_[src].count == 0 ||
++      (rolling() && upto && (*upto < 0 || *upto > pos(src) ||
++                             (*upto && *upto < rewind_floor_[src])))) {
+     return std::nullopt;
+   }
+   const std::optional<int32_t> dst = seq_new();
+@@ -117,6 +138,7 @@
+     }
+   }
+   rescan(*dst);
++  rewind_floor_[*dst] = pos(*dst) ? rewind_floor_[src] : 0;
+   invalidate_steps();
+   return dst;
+ }
+@@ -133,7 +155,7 @@
+ 
+ bool CellCache::rewind(int32_t seq_id, int position) {
+   if (!valid_seq(seq_id) || !live(seq_id) || position < 0 ||
+-      position > pos(seq_id)) {
++      position > pos(seq_id) || (position != 0 && position < rewind_floor_[seq_id])) {
+     return false;
+   }
+   drop_from(seq_id, position);
+@@ -142,6 +164,9 @@
+ }
+ 
+ void CellCache::drop_from(int32_t seq_id, int from) {
++  if (from == 0) {
++    rewind_floor_[seq_id] = 0;
++  }
+   const uint64_t b = bit(seq_id);
+   for (int i = 0; i < used_end_; ++i) {
+     if ((owners_[i] & b) && pos_[i] >= from) {
+@@ -203,6 +228,16 @@
+   if (!place()) {
+     return nullptr; // out of cells
+   }
++  // A failed forward can already have overwritten old slots. Keep the
++  // high-water bound even on abandon; the pre-step position is always safe.
++  for (auto [window, rows] : ring_rows_) {
++    const int owner = step_seq_ids_.front();
++    const int end = pos(owner); // Global cell indices can have holes after a clone.
++    if (end > rows) {
++      rewind_floor_[owner] =
++          std::max(rewind_floor_[owner], end - rows + window - 1);
++    }
++  }
+   declared_ = false; // one declaration, one placement
+   placed_ = true;
+   return &step_for(windows_[layer]);
+@@ -264,6 +299,7 @@
+ }
+ 
+ void CellCache::invalidate_steps() {
++  deferred_ = false;
+   placed_ = false;
+   steps_.clear();
+ }
+@@ -310,6 +346,18 @@
+   return true;
+ }
+ 
++void CellCache::mask_metadata(std::vector<muse_mask::Cell>& out) const {
++  out.clear();
++  out.reserve(used_end_ + step_pos_.size());
++  auto append = [&](int32_t pos, uint64_t owners) {
++    out.push_back({pos, uint32_t(owners), uint32_t(owners >> 32)});
++  };
++  for (int j = 0; j < used_end_; ++j) append(pos_[j], owners_[j]);
++  for (size_t i = 0; i < step_pos_.size(); ++i) {
++    append(step_pos_[i], bit(step_seq_ids_[i]));
++  }
++}
++
+ const CellStep& CellCache::step_for(int window) {
+   auto it = steps_.find(window);
+   if (it != steps_.end()) {
+@@ -318,6 +366,43 @@
+   CellStep step;
+   step.length = static_cast<int>(cells_.size());
+   step.read_len = used_end_;
++  if (auto ring = ring_rows_.find(window); ring != ring_rows_.end()) {
++    const int rows = ring->second;
++    step.read_len = rows;
++    for (int q : step_pos_) {
++      step.cells.push_back(q % rows);
++    }
++    const int queries = std::max(1, dflash_block_size_.value_or(step.length));
++    if (dflash_block_size_) {
++      step.query_rows_only = true;
++      for (int i = step.length - queries; i < step.length; ++i) {
++        step.query_rows.push_back(i);
++      }
++    } else if (compact_windows_ && step.length > 1) {
++      // A wrapped span includes slot zero, so no front crop is safe then.
++      const int first = std::max(0, step_pos_.front() - window + 1);
++      if (first / rows == step_pos_.back() / rows) {
++        step.mask_begin = (first % rows) / 256 * 256;
++      }
++    }
++    if (deferred_) return steps_.emplace(window, std::move(step)).first->second;
++    const int width = rows - step.mask_begin;
++    step.mask_bits.resize(static_cast<size_t>(queries) * width);
++    for (int i = 0; i < queries; ++i) {
++      const int q = step_pos_[step.length - queries + i];
++      auto* mask = step.mask_bits.data() + static_cast<size_t>(i) * width;
++      const int first = std::max(0, q - window + 1);
++      const int begin = first % rows - step.mask_begin;
++      // Draft queries see future keys in this block, never stale rejected rows.
++      const int last = dflash_block_size_
++          ? q + std::min(window - 1, step_pos_.back() - q) : q;
++      const int count = last - first + 1;
++      const int left = std::min(count, width - begin);
++      std::fill_n(mask + begin, left, 1);
++      std::fill_n(mask, count - left, 1);
++    }
++    return steps_.emplace(window, std::move(step)).first->second;
++  }
+   step.cells = cells_;
+   if (dflash_block_size_) {
+     const int queries = std::max(1, *dflash_block_size_);
+@@ -342,27 +427,46 @@
+           step.mask_bits.data() + i * static_cast<size_t>(used_end_));
+     }
+   } else {
+-    step.mask_bits = build_mask(window);
++    step.mask_begin = mask_begin_for(window);
++    if (!deferred_) {
++      step.mask_bits = build_mask(window, step.mask_begin);
++    }
+   }
+   return steps_.emplace(window, std::move(step)).first->second;
+ }
+ 
+-std::vector<uint8_t> CellCache::build_mask(int window) const {
++int CellCache::mask_begin_for(int window) const {
++  // Never derive physical addresses from token positions. Forks, interleaving
++  // and rewind holes can put recent rows below a nominal window start.
++  if (!compact_windows_ || window <= 0 || dflash_block_size_ || step_pos_.size() < 2) return 0;
++  constexpr int bucket = 256;
++  const int64_t oldest = static_cast<int64_t>(*std::min_element(step_pos_.begin(), step_pos_.end())) - window + 1;
++  if (oldest <= 0) return 0;
++  uint64_t active = 0;
++  for (auto id : step_seq_ids_) active |= bit(id);
++  for (int j = 0; j < used_end_; ++j) {
++    if (pos_[j] >= oldest && (owners_[j] & active)) return (j / bucket) * bucket;
++  }
++  // Ordinary causal queries always see themselves; fail closed to full size.
++  return 0;
++}
++
++std::vector<uint8_t> CellCache::build_mask(int window, int begin) const {
+   const int length = static_cast<int>(cells_.size());
+   std::vector<uint8_t> bits(
+-      static_cast<size_t>(length) * static_cast<size_t>(used_end_), 0);
++      static_cast<size_t>(length) * static_cast<size_t>(used_end_ - begin), 0);
+   for (int i = 0; i < length; ++i) {
+-    build_mask_row(window, i, bits.data() + static_cast<size_t>(i) * used_end_);
++    build_mask_row(window, i, bits.data() + static_cast<size_t>(i) * (used_end_ - begin), begin);
+   }
+   return bits;
+ }
+ 
+-void CellCache::build_mask_row(int window, int i, uint8_t* row) const {
++void CellCache::build_mask_row(int window, int i, uint8_t* row, int begin) const {
+   const uint64_t tok_bit = bit(step_seq_ids_[i]);
+   const int32_t tok_pos = step_pos_[i];
+   const int32_t oldest = window > 0 ? tok_pos - window + 1 : 0;
+-  for (int j = 0; j < used_end_; ++j) {
+-    row[j] = static_cast<uint8_t>(
++  for (int j = begin; j < used_end_; ++j) {
++    row[j - begin] = static_cast<uint8_t>(
+         pos_[j] >= 0 && // occupied: a freed cell holds nothing
+         (owners_[j] & tok_bit) && // one of this query's sequences
+         (dflash_block_size_ || pos_[j] <= tok_pos) && pos_[j] >= oldest &&
+--- /dev/null
++++ b/backends/native/runtime/engine/ggml/GpuMask.hip
+@@ -0,0 +1,74 @@
++#include <hip/hip_runtime.h>
++#include <executorch/extension/llm/cache/gpu_mask.h>
++
++using namespace muse_mask;
++
++static __global__ void generate(const Cell* cells, int used, int queries, Target t) {
++  const int j = blockIdx.x * blockDim.x + threadIdx.x;
++  if (j >= t.keys) return;
++  for (int i = blockIdx.y; i < queries; i += gridDim.y) {
++    static_cast<uint16_t*>(t.data)[size_t(i) * t.keys + j] =
++        bias(cells, used, i, t.first + j, t.window, t.ring_rows);
++  }
++}
++
++// Synchronous boundary like ggml_backend_tensor_set. No dependency on
++// private ggml stream layout or on pointers retained by HIP graph capture.
++struct Scratch {
++  Cell* ptr = nullptr;
++  size_t bytes = 0;
++  hipStream_t stream = nullptr;
++  int device = -1;
++  ~Scratch() {
++    if (stream) {
++      int old;
++      if (hipGetDevice(&old) != hipSuccess || hipSetDevice(device) != hipSuccess) return;
++      (void)hipStreamDestroy(stream);
++      if (ptr) (void)hipFree(ptr);
++      (void)hipSetDevice(old);
++    }
++  }
++};
++
++#define CHECK(call) do { hipError_t e = (call); if (e != hipSuccess) return e; } while (0)
++static hipError_t fill(int device, const Cell* src, int used, int queries,
++                       const Target* targets, int count) {
++  static thread_local Scratch devices[64];
++  auto& s = devices[device];
++  if (!s.stream) {
++    CHECK(hipStreamCreateWithFlags(&s.stream, hipStreamNonBlocking));
++    s.device = device;
++  }
++  if (s.device != device) return hipErrorInvalidDevice;
++  const size_t bytes = (size_t(used) + queries) * sizeof(Cell);
++  if (bytes > s.bytes) {
++    if (s.ptr) CHECK(hipFree(s.ptr));
++    s.ptr = nullptr;
++    s.bytes = 0;
++    const size_t capacity = bytes < 1048576 ? 1048576 : bytes;
++    CHECK(hipMalloc(reinterpret_cast<void**>(&s.ptr), capacity));
++    s.bytes = capacity;
++  }
++  CHECK(hipMemcpyAsync(s.ptr, src, bytes, hipMemcpyHostToDevice, s.stream));
++  hipError_t status = hipSuccess;
++  for (int n = 0; n < count; ++n) {
++    const Target t = targets[n];
++    dim3 grid((t.keys + 255u) / 256u, queries < 65535 ? queries : 65535);
++    generate<<<grid, 256, 0, s.stream>>>(s.ptr, used, queries, t);
++    status = hipGetLastError();
++    if (status != hipSuccess) break;
++  }
++  const auto done = hipStreamSynchronize(s.stream);
++  return status == hipSuccess ? done : status;
++}
++
++extern "C" int muse_mask_fill_v2(int device, const Cell* src, int used, int queries,
++                                 const Target* targets, int count) {
++  if (device < 0 || device >= 64) return hipErrorInvalidDevice;
++  int old;
++  CHECK(hipGetDevice(&old));
++  CHECK(hipSetDevice(device));
++  const auto result = fill(device, src, used, queries, targets, count);
++  CHECK(hipSetDevice(old));
++  return result;
++}
+--- /dev/null
++++ b/extension/llm/cache/gpu_mask.h
+@@ -0,0 +1,35 @@
++#pragma once
++#include <stdint.h>
++
++namespace muse_mask {
++// Fixed 12-byte wire layout, including the high 32 sequence bits.
++struct Cell {
++  int32_t pos;
++  uint32_t lo, hi;
++};
++static_assert(sizeof(Cell) == 12);
++
++struct Target {
++  void* data;
++  int first, keys, window, ring_rows;
++};
++using Fill = int (*)(int, const Cell*, int, int, const Target*, int);
++
++#ifdef __HIPCC__
++__host__ __device__
++#endif
++inline uint16_t bias(const Cell* cells, int used, int query, int slot, int window, int ring_rows) {
++  const Cell q = cells[used + query];
++  if (ring_rows) {
++    // Single writer: age in the full physical ring, not the cropped view.
++    int age = q.pos % ring_rows - slot;
++    if (age < 0) age += ring_rows;
++    return age <= q.pos && age < window ? 0 : 0xfc00;
++  }
++  if (slot >= used) return 0xfc00;
++  const Cell k = cells[slot];
++  return k.pos >= 0 && ((k.lo & q.lo) | (k.hi & q.hi)) &&
++          k.pos <= q.pos && (window <= 0 || q.pos - k.pos < window)
++      ? 0 : 0xfc00;
++}
++} // namespace muse_mask

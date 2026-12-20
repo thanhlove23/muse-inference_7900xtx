@@ -1,0 +1,9 @@
+{
+  "repository": "https://github.com/pytorch/executorch.git",
+  "revision": "3c0b0e2a0cee5d5915c3f3c3ab3261b74d01d574",
+  "backend": "rocm",
+  "rocm_version": "10.0",
+  "gpu_targets": "gfx1100",
+  "distribution": "Muse RDNA3 fork with rolling KV, GPU Mask v2 and v3 HIP kernels",
+  "ggml_backend_dl": true
+}

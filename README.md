@@ -1,222 +1,125 @@
-# muse-inference
+# muse-inference for AMD RX 7900 XTX (RDNA3 / gfx1100)
 
-Run Meta's Muse models, including [Muse Glimmer 1.5 30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-ExecuTorch), on your own machine. Local inference needs no API key.
+**[English](#english) · [한국어](#한국어)**
 
-You need macOS 26.2 or newer on Apple silicon, or Linux with an NVIDIA GPU or an AMD GPU supported by ROCm 10.0. Python 3.11+.
+Independent Linux x86-64 / ROCm 10.x fork of [Meta's `muse-inference`](https://github.com/meta-models/muse-inference) (`v0.1.0rc7`, ExecuTorch `3c0b0e2a`) tuned for running **Muse Glimmer 1.5 30B (native INT4)** on **AMD Radeon RX 7900 XTX (`gfx1100`, 24 GiB VRAM)** — with 262K context, FP16 Rolling KV, DFlash2 K15 speculative decoding, and custom RDNA3 WMMA HIP kernels enabled out of the box.
 
-## Quickstart
+---
 
-**Set up an environment** with [uv](https://docs.astral.sh/uv/getting-started/installation/) (skip if yours is already active):
+## English
 
-```sh
-uv venv --python 3.12 .venv
-source .venv/bin/activate
-```
+### Highlights
+- **Zero-wrapper serving**: run `muse-inference serve` directly — no shell scripts or environment variables needed.
+- **262K context on 24 GiB VRAM**: single-session serving defaults to **262,144 context**, **FP16 Rolling KV** (local attention sliding-window crop + **GPU Mask v2**), **DFlash2 K15** (15 draft tokens / 16-row verification), and **2 prefix cache snapshots** (~21.9–22.2 GiB VRAM).
+- **Custom RDNA3 (`gfx1100`) HIP kernels (`v3`, default ON)**:
+  - **Prefill (`1b`)**: `W4A8-K256` WMMA kernel (+34.1% at 8K prefill on chunk 510; 99.60% top-1 agreement vs W4A16, KLD `0.00154 nat`).
+  - **Decode (`W4A16`, M=5–16)**: coalesced `wmma_v2_pipe`, `wmma_v3_coal_n64`, and `wmma_v3_coal_n128` for Q4_K DFlash2 verification (−9.1–9.8% ms/verify, +17% end-to-end tok/s, 33–50× lower FP64 error than quantized baseline).
+  - **G2 Flash Attention + MMQ4 + Pair-ALU + Q-Norm** compiled for `gfx1100` with zero register spill/scratch.
+- **Per-turn speed logs**: prints `[Muse]` prompt/cached/output tokens, prefill & decode tok/s, and TTFT to `stderr` (`MUSE_LOG_TURNS=0` to silence).
 
-<details>
-<summary>CUDA prerequisites</summary>
+### Quickstart
 
-Use x86-64 Linux with glibc 2.34 or newer and an NVIDIA driver that supports CUDA 13.2.
+Requirements: **Linux x86-64**, **Python 3.11+**, **ROCm 10.x** (`gfx1100` rocBLAS/HIP runtime), and Hugging Face access to the gated Muse Glimmer 1.5 checkpoint.
 
-</details>
-
-<a id="amd-gpus-rocm"></a>
-
-<details>
-<summary>ROCm prerequisites</summary>
-
-Use x86-64 Linux with glibc 2.34 or newer, an AMD GPU driver, and the ROCm 10.0 runtime. Download the **10.0.0** wheels for `rocm-sdk-core`, `rocm-sdk-libraries`, and `rocm-sdk-device-<arch>` from [AMD’s wheel index](https://stable.repo.amd.com/rocm/whl-next/).
-
-```sh
-uv pip install --no-index --no-deps ./rocm_sdk_core-*.whl ./rocm_sdk_libraries-*.whl ./rocm_sdk_device_*.whl
-```
-
-See the [ROCm guide](docs/rocm.md#prerequisites) to find the right device package for your GPU.
-
-</details>
-
-**Mac or NVIDIA CUDA:** Install from PyPI in the active environment:
-
-```sh
-uv pip install muse-inference
-```
-
-**ROCm or a specific release:** Download the wheel from [GitHub Releases](https://github.com/meta-models/muse-inference/releases) instead. From the download folder, run:
-
-```sh
-uv pip install ./muse_inference-*.whl
-```
-
-**Run the inference engine**
-
-```sh
-muse-inference pull glimmer_1_5
+```bash
+pip install https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/v0.1.0rc7-rdna3/muse_inference-0.1.0rc7+rocm10.0.rdna3-py3-none-linux_x86_64.whl
+muse-inference pull glimmer
 muse-inference serve
 ```
 
-On Apple silicon and CUDA, the default checkpoint is text-only. To use images, replace the `pull` command above with **one** of the following, then run `muse-inference serve`:
+- Default endpoint: `http://127.0.0.1:8000/v1` (change with `--port 8080`, local model with `--model /path/to/model.ptn`, custom draft with `--dflash-draft /path/to/dflash2.ptn`, target-only with `--no-dflash`).
+- With `--concurrency 2+`, single-owner rolling KV defaults off — lower `--context` accordingly.
 
-```sh
-# Apple silicon
-muse-inference pull glimmer_1_5 --variant metal-int4-text-vision
+### Measured Performance (RX 7900 XTX 24 GiB, 262K Context, ABBA)
 
-# CUDA INT4 (SM80+)
-muse-inference pull glimmer_1_5 --variant cuda-int4-text-vision
+| Chunk | Workload | Baseline | Optimized (`v3`) | Change |
+|---:|---|---:|---:|---:|
+| 510 | 8K prefill | 949 tok/s | **1,273 tok/s** | **+34.1%** |
+| 510 | Verify latency (`ms/verify`) | — | — | **−9.1% to −9.8%** |
+| 510 | JSON decode (DFlash2 K15) | 173 tok/s | **203 tok/s** | **+17.3%** |
+| 510 | Korean decode (DFlash2 K15) | 60 tok/s | **70 tok/s** | **+17.1%** |
+| 510 | VRAM | — | ~21.9 GiB | **−15 MiB** |
+| 1024 | 8K prefill *(experiment)* | — | **1,362 tok/s** | **+43.4%** |
+| 1024 | 64K prefill *(experiment)* | — | **1,150 tok/s** | **+34.9%** |
+| 1024 | 64K decode *(experiment)* | — | **121.4 tok/s** | — |
 
-# CUDA NVFP4 (SM120 only)
-muse-inference pull glimmer_1_5 --variant cuda-nvfp4-text-vision
+### Optional Environment Overrides
+
+| Variable | Default | Options |
+|---|---|---|
+| `MUSE_PREFILL_MODE` | `1b` (`W4A8-K256`) | `0` / `base` (baseline), `1a` (hipBLASLt) |
+| `MUSE_DECODE_W4A16` | `1` (full `v3`) | `0` (off), `2` (hybrid) |
+| `MUSE_LOCAL_ROLLING_KV` | `1` (`concurrency=1`) | `0` (off; single-session only) |
+| `MUSE_LOG_TURNS` | `1` | `0` (disable `[Muse]` turn logs) |
+
+---
+
+## 한국어
+
+### 주요 특징
+- **래퍼 없는 직접 실행**: 별도 셸 스크립트나 환경변수 설정 없이 `muse-inference serve` 한 줄로 모든 RDNA3 최적화가 기본 적용됩니다.
+- **24 GiB VRAM에서 262K 컨텍스트 + FP16 KV**: 단일 세션 기본값으로 **262,144 컨텍스트**, **FP16 Rolling KV** (로컬 어텐션 슬라이딩 윈도우 크롭 + **GPU Mask v2**), **DFlash2 K15** (드래프트 15토큰 / 16행 검증), **프리픽스 캐시 2슬롯**을 사용합니다 (RX 7900 XTX 기준 약 21.9~22.2 GiB).
+- **RDNA3 (`gfx1100`) 전용 HIP 커널 (`v3`, 기본 ON)**:
+  - **프리필 (`1b`)**: `W4A8-K256` WMMA 커널 적용 (chunk 510 기준 8K 프리필 **+34.1%**, W4A16 대비 top-1 일치율 99.60%, KLD `0.00154 nat`).
+  - **디코드 (`W4A16`, M=5~16)**: DFlash2 검증용 Q4_K 코얼레스드 WMMA 커널(`wmma_v2_pipe`, `wmma_v3_coal_n64`, `wmma_v3_coal_n128`) 적용 (`ms/verify` **−9.1~−9.8%**, 실체감 디코드 **+17%**, FP64 대비 오차 33~50× 감소).
+  - **G2 Flash Attention + MMQ4 + Pair-ALU + Q-Norm** 통합 (전 신규 커널 레지스터 스필/스크래치 0).
+- **턴별 속도 로그**: `stderr`에 프롬프트/캐시/출력 토큰 수, 프리필·디코드 속도, TTFT를 `[Muse]` 형식으로 출력합니다 (`MUSE_LOG_TURNS=0`으로 비활성화).
+
+### 빠른 시작
+
+요구 환경: **Linux x86-64**, **Python 3.11+**, **ROCm 10.x** (`gfx1100` rocBLAS/HIP 런타임), Hugging Face의 Muse Glimmer 1.5 모델 접근 권한.
+
+```bash
+pip install https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/v0.1.0rc7-rdna3/muse_inference-0.1.0rc7+rocm10.0.rdna3-py3-none-linux_x86_64.whl
+muse-inference pull glimmer
+muse-inference serve
 ```
 
-## Other setup options
+- 기본 주소는 `http://127.0.0.1:8000/v1`입니다. 포트 변경은 `--port 8080`, 로컬 모델 경로는 `--model /path/to/model.ptn`, 별도 드래프트 지정은 `--dflash-draft /path/to/dflash2.ptn`, 드래프트 해제는 `--no-dflash`를 사용하세요.
+- `--concurrency 2` 이상으로 실행하면 단일 세션 전용 Rolling KV가 자동으로 꺼지므로 `--context`를 줄여 사용하세요.
 
-<details>
-<summary>Remove a cached CUDA checkpoint</summary>
+### 실측 성능 (RX 7900 XTX 24 GiB · 262K 컨텍스트 · ABBA)
 
-For Glimmer 1.5 on CUDA, `muse-inference pull glimmer --remove` removes the selected variant even if the visible GPU changes. Without a matching selection, it removes the only complete download. If both are cached, specify which one to remove, for example `muse-inference pull glimmer --variant cuda-int4-text --remove`.
+- **Chunk 510 (기본)**: 8K 프리필 `949 → 1,273 tok/s (+34.1%)`, 검증 지연 `−9.1~−9.8%`, JSON 디코드 `173 → 203 tok/s (+17.3%)`, 한국어 디코드 `60 → 70 tok/s (+17.1%)`, VRAM `−15 MiB`.
+- **Chunk 1024 (실험)**: 8K 프리필 `1,362 tok/s (+43.4%)`, 64K 프리필 `1,150 tok/s (+34.9%)`, 64K 디코드 `121.4 tok/s`.
 
-</details>
+---
 
-<details>
-<summary>Serve a local model</summary>
+## Building from Source / 소스 빌드
 
-Set `MODEL_PATH` to your local `.pte` or `.ptn` file. Local paths use Glimmer 1.5 by default.
+All kernel/runtime patches live under [`patches/`](patches/) and helper scripts under [`scripts/`](scripts/). Use a clean disposable ExecuTorch checkout at commit `3c0b0e2a0cee5d5915c3f3c3ab3261b74d01d574` with submodules initialized:
 
-```sh
-muse-inference serve --model "$MODEL_PATH"
+```bash
+python scripts/apply_patches.py "$ET" --check
+python scripts/apply_patches.py "$ET"
+G="$ET/backends/native/third-party/llama.cpp/ggml"
+
+cmake -G "Unix Makefiles" -S packaging/native -B build/native \
+  -DEXECUTORCH_SOURCE_DIR="$ET" -DEXECUTORCH_BUILD_PRESET_FILE="$ET/tools/cmake/preset/linux.cmake" \
+  -DEXECUTORCH_BUILD_NATIVE=ON -DEXECUTORCH_BUILD_NATIVE_GGML=ON \
+  -DEXECUTORCH_BUILD_CUDA=OFF -DEXECUTORCH_BUILD_MLX=OFF -DEXECUTORCH_BUILD_XNNPACK=OFF \
+  -DEXECUTORCH_BUILD_KERNELS_LLM=ON -DEXECUTORCH_BUILD_KERNELS_QUANTIZED=ON \
+  -DEXECUTORCH_BUILD_PYBIND=OFF -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release \
+  -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF \
+  -DGGML_HIP=ON -DGPU_TARGETS=gfx1100 -DCMAKE_HIP_ARCHITECTURES=gfx1100 \
+  -DCMAKE_PREFIX_PATH=/opt/rocm -DCMAKE_HIP_FLAGS=--offload-compress \
+  -Dlibzip_DIR="$ZIP_CMAKE" -DMUSE_GLIMMER_STB_INCLUDE_DIR="$STB" \
+  -DMUSE_GLIMMER_BUILD_BATCHING=ON -DMUSE_GLIMMER_BUILD_BATCHING_TESTS=OFF
+cmake --build build/native --target muse_glimmer_batching_worker ggml-hip
+
+B=build/native/executorch/backends/native/runtime/engine/ggml/ggml
+python scripts/build_rdna3_hip.py --ggml "$G" --link-dir "$B/src/ggml-hip" \
+  --link "$B/src/ggml-hip/CMakeFiles/ggml-hip.dir/link.txt"
+python scripts/build_fork_wheel.py --native "$NATIVE" --notices "$NOTICES" \
+  --worker build/native/examples/models/muse-glimmer-batching/muse_glimmer_batching_worker
 ```
 
-For a local Glimmer 1.0 export, add `--tokenizer tokenizers/glimmer_1_0`.
-
-For CUDA, export directly with ExecuTorch and keep `aoti_cuda_blob.ptd` beside the `.pte`. The worker uses the model’s Helion prefill kernels (attention and any int4 × int8 GEMMs) by default on a matching GPU. Otherwise it uses the standard kernels. Serving does not require the Helion Python package.
-
-Set `helion_kernels = false` under `[backends.cuda]` or pass `serve --no-helion-kernels` to disable them. `--helion-kernels` overrides a disabled config. On Mac, `helion_attention` and `device_optimized_linears` remain independent.
-
-</details>
-
-<details>
-<summary>Serve images with a .ptn model</summary>
-
-On ROCm, `pull glimmer` downloads and selects the matching vision package automatically. For a local copy of the Glimmer 1.5 export, pass its vision file explicitly.
-
-```sh
-muse-inference serve --model native-int4/model.ptn \
-  --native-vision-ptn native-int4/vision/vision.ptn --native-kv-storage q4_1
+Optional lossless BF16 draft conversion (12 eligible F32 tensors verified byte-for-byte):
+```bash
+python scripts/convert_draft_bf16.py dflash2.ptn draft-bf16.ptn \
+  --schema "$ET/backends/native/serialization/native_graph.fbs"
 ```
 
-The launcher refuses a vision package whose recorded source differs from the model's. DFlash stays on with images when the installed launcher supports it. Otherwise `serve` turns it off and prints one line. A conversation holds one image. To ask about another, send it without the earlier `image_url` part.
+## License
 
-</details>
-
-<details>
-<summary>Install from source</summary>
-
-CUDA builds on Linux require Git, Make, the CUDA 13.2 toolkit, and a C++ toolchain with a GCC 12+ runtime. For a ROCm build, see [Building from source](docs/rocm.md#building-from-source).
-On macOS, set up Xcode with the Metal toolchain:
-
-```sh
-sudo xcodebuild -license accept
-xcodebuild -downloadComponent MetalToolchain
-```
-
-From the repository root, run:
-
-```sh
-git submodule sync -- third-party/executorch
-git submodule update --init -- third-party/executorch
-uv pip install -e .
-```
-
-</details>
-
-## Use it
-
-Pick one:
-
-### 1. Coding agent
-
-Install [Pi](https://github.com/earendil-works/pi),
-[Oh My Pi](https://omp.sh), [Hermes Agent](https://hermes-agent.nousresearch.com/),
-or [OpenCode](https://opencode.ai), then launch from your project directory:
-
-```sh
-muse-inference serve pi
-```
-
-Replace `pi` with `omp`, `hermes`, or `opencode` as needed.
-Quitting the agent stops the server.
-
-<img src="img/pi-offline-demo.webp" alt="With Wi-Fi off, Pi uses muse-inference to build an interactive neural network playground.">
-
-[Link to the video](docs/pi-offline-demo.mp4?raw=1)
-
-### 2. Chat in your browser
-
-Install [Open WebUI](https://openwebui.com/) with [uv](https://docs.astral.sh/uv/getting-started/installation/), then launch it:
-
-```sh
-uv tool install --python 3.12 open-webui==0.13.3
-muse-inference serve --launch open-webui
-```
-
-Opens `http://127.0.0.1:8080`. Chats stay on your machine.
-
-<img src="img/open-webui-demo.png" alt="Chatting with Muse Glimmer in Open WebUI" width="600">
-
-### 3. Python
-
-```python
-from muse_inference import Client
-
-g = Client()
-print(g.generate("Name a coffee shop on the moon."))
-```
-
-Chat:
-
-```python
-messages = [{"role": "user", "content": "Give a coffee shop on the moon a tagline."}]
-print(g.chat(messages)["choices"][0]["message"]["content"])
-```
-
-With a vision-capable model such as the ROCm default:
-
-```python
-print(g.generate("What's in this photo?", image="photo.jpg"))
-```
-
-With a video-capable Glimmer 1.5 MLX artifact, save this as `describe.py`:
-
-```python
-import sys
-from muse_inference import Client
-
-print(Client().generate("What happens in this clip?", video=sys.argv[1]))
-```
-
-```sh
-muse-inference serve --model /path/to/model.pte --no-dflash describe.py -- clip.mp4
-```
-
-### 4. HTTP API
-
-Use the ID from `GET /v1/models`. Glimmer 1.5 uses `glimmer_1_5` and the Glimmer 1.0 download uses `muse-glimmer-30B`.
-
-```sh
-curl http://127.0.0.1:8000/v1/chat/completions \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "model": "glimmer_1_5",
-    "messages": [{"role": "user", "content": "Say hello."}],
-    "max_tokens": 500,
-    "reasoning_effort": "low"
-  }'
-```
-
-## Help
-
-```sh
-muse-inference pull --help
-muse-inference serve --help
-```
-
-[default_config.toml](default_config.toml) documents the configuration settings.
+Derived from Meta Platforms, Inc. and affiliates' **muse-inference**, licensed under [Apache-2.0](LICENSE). ExecuTorch, ggml, and third-party notices remain under their respective licenses (`THIRD_PARTY_NOTICES` in the wheel). Model weights are governed by their own license terms.

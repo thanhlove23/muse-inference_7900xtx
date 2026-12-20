@@ -50,7 +50,7 @@ def linux_runtime(provenance: dict, local: str | None, linux: dict) -> frozenset
             and re.fullmatch(r"gfx[0-9a-z]+(?:;gfx[0-9a-z]+)*", targets)
         ):
             raise ValueError("ROCm wheels require rocm_version and gpu_targets provenance")
-        if local != f"rocm{version}":
+        if local not in (f"rocm{version}", f"rocm{version}.rdna3"):
             raise ValueError(f"ROCm {version} wheels must carry the local version rocm{version}")
         # A ROCm worker uses the GCC runtime that manylinux_2_34 systems provide.
         return linux["rocm_runtime_libraries"](version) | linux["CXX_RUNTIME_LIBRARIES"]
@@ -71,12 +71,12 @@ def check_unbundled(native: Path, system: frozenset[str]) -> None:
 
 
 def file_runtime(binary: Path, provenance: dict, system: frozenset[str], linux: dict) -> frozenset[str]:
-    """What one file may load from the system. In a ROCm wheel only the HIP backend, which ggml
+    """What one file may load from the system. In a ROCm wheel the HIP backend and mask helper, which ggml
     loads only where ROCm is present, may link the ROCm runtime; the worker and CPU modules must
     start without it, so a host without ROCm still serves on the CPU."""
     if provenance.get("backend") != "rocm":
         return system
-    if binary.name == runpy.run_path(str(ROOT / "packaging/rocm.py"))["HIP_MODULE"]:
+    if binary.name == "libmuse_mask.so" or binary.name == runpy.run_path(str(ROOT / "packaging/rocm.py"))["HIP_MODULE"]:
         return system
     return system - linux["rocm_runtime_libraries"](provenance["rocm_version"])
 

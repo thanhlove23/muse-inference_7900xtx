@@ -1,0 +1,18 @@
+--- a/ggml/src/ggml-cuda/fattn.cu
++++ b/ggml/src/ggml-cuda/fattn.cu
+@@ -258,6 +258,15 @@
+         }
+     }
+ 
++    if constexpr (DKQ == 128 && DV == 128 && type_K == GGML_TYPE_F16 && type_V == GGML_TYPE_F16) {
++        if (GGML_CUDA_CC_IS_RDNA3_0(cc) && amd_wmma_available(cc) && use_gqa_opt && !kv_rows &&
++            Q->ne[2] == 32 && K->ne[2] == 2 && Q->ne[3] == 1 && n_kv >= 32768 && (Q->ne[1] == 510 || Q->ne[1] == 511)) {
++            static const int logged = fprintf(stderr, "[fa-test] heads=2 q=%lld kv=%lld\n", (long long)Q->ne[1], (long long)n_kv);
++            (void)logged;
++            ggml_cuda_flash_attn_ext_mma_f16_switch_ncols1<DKQ, DV, 2, type_K, type_V>(ctx, dst);
++            return;
++        }
++    }
+     // On RDNA it is preferable to minimize wasted compute vs. duplicate I/O for the mask.
+     if (amd_wmma_available(cc)) {
+         if (use_gqa_opt && gqa_ratio % 8 == 0) {

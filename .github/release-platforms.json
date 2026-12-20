@@ -26,7 +26,7 @@
     ],
     "workflow": "rocm_wheel.yml",
     "wheel_tag": "py3-none-manylinux_2_34_x86_64",
-    "local_version": "rocm10.0",
+    "local_version": "rocm10.0.rdna3",
     "description": "AMD ROCm 10.0",
     "requirements": "Python 3.11+, glibc 2.34+, x86-64-v2. AMD GPU driver and the ROCm 10.0 runtime (AMD's packages, including the device package for the GPU's architecture, or a system install); serves on the CPU without them. Served on an AMD MI300X (gfx942)."
   }

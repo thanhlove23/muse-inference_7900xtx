@@ -9,7 +9,7 @@ backend-path = ["build_backend"]
 [project]
 name = "muse-inference"
 version = "0.1.0rc7"
-description = "First-party standalone inference engine for running Meta's Muse models locally"
+description = "AMD RDNA3 (RX 7900 XTX / gfx1100) fork of muse-inference for running Meta's Muse Glimmer locally"
 dynamic = ["readme", "urls"]
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -45,7 +45,7 @@ include = ["muse_inference*"]
 include-package-data = false
 
 [tool.setuptools.package-data]
-muse_inference = ["pi.mjs", "omp.mjs", "opencode/*.js", "_native/*", "_vendor/**/*.jinja", "_vendor/LICENSE", "_vendor/provenance.json"]
+muse_inference = ["pi.mjs", "omp.mjs", "opencode/*.js", "_native/*", "_vendor/**/*", "_vendor/LICENSE", "_vendor/provenance.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

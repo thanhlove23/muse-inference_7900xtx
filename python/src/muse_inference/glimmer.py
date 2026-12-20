@@ -338,6 +338,9 @@ def server_options(model: Path, settings: Settings) -> list[str]:
         options.extend(["--prefix-checkpoint-prompt-end", "every"])
     options.extend(default_max_tokens_options(settings))
     if native:
+        if (platform.system() == "Linux" and installed_backend() == "rocm"
+                and settings.concurrency == 1 and os.environ.get("MUSE_LOCAL_ROLLING_KV", "1") != "0"):
+            options.extend(["--offgraph-initial-capacity", str(settings.context)])
         # The .ptn holds every weight; a DFlash draft and a vision package are packages of their own.
         device = native_device(settings)
         vision = native_vision_options(settings)
@@ -668,13 +671,32 @@ def resolve_native_device(settings: Settings, env: dict[str, str] | None = None)
     return choose_native_device(settings, None if result is None else parse_device_report(result))
 
 
+def native_rocm_worker_environment(settings: Settings, base_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Isolate worker defaults from the API process and preserve explicit overrides."""
+    env = dict(os.environ if base_env is None else base_env)
+    env = use_rocm_runtime(env) or env
+    native = str(native_dir())
+    paths = env.get("LD_LIBRARY_PATH", "").split(os.pathsep)
+    env["LD_LIBRARY_PATH"] = os.pathsep.join([native, *(x for x in paths if x and x != native)])
+    single = settings.concurrency == 1
+    env.setdefault("MUSE_LOCAL_ROLLING_KV", "1" if single else "0")
+    if single:
+        env.setdefault("MUSE_EXPERIMENT_SWA_SLICE", "1")
+        env.setdefault("MUSE_EXPERIMENT_GPU_MASK", "1")
+    env.setdefault("GGML_HIP_RMSNORM_VEC_FIX", "0")
+    env.setdefault("MUSE_PREFILL_MODE", "1b")
+    env.setdefault("MUSE_DECODE_W4A16", "1")
+    env.setdefault("MUSE_LOG_TURNS", "1")
+    return env
+
+
 def build_app(model: Path, settings: Settings, *, api_dialect: str, evict_idle_sessions: bool):
     from ._vendor.glimmer import serve_batching as serving
 
     if model.suffix == ".ptn" and not native_serving_supported():
         raise ValueError("This installation cannot serve .ptn models: its worker lacks ExecuTorch's native backend.")
     if model.suffix == ".ptn" and platform.system() == "Linux":
-        worker_env = use_rocm_runtime(None)
+        worker_env = native_rocm_worker_environment(settings) if installed_backend() == "rocm" else use_rocm_runtime(None)
         settings = resolve_native_device(settings, worker_env)
     else:
         worker_env = worker_environment(settings)

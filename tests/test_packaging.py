@@ -110,7 +110,7 @@ def test_rocm_payload_records_its_build(tmp_path, change, error):
 
     root = Path(__file__).resolve().parents[1]
     provenance = runpy.run_path(str(root / "packaging/stage.py"))["rocm_provenance"]
-    for name in ("libggml-cpu-x64.so", "libggml-hip.so"):
+    for name in ("libggml-cpu-x64.so", "libggml-hip.so", "libmuse_mask.so"):
         (tmp_path / name).write_bytes(b"module")
     for name in ("libzip", "stb", "zlib"):
         if change != f"no {name} license":
@@ -129,10 +129,10 @@ def test_rocm_payload_records_its_build(tmp_path, change, error):
 
 
 @pytest.mark.parametrize(("modules", "provenance", "error"), [
-    (["libggml-cpu-x64.so", "libggml-hip.so"], {"backend": "rocm", "ggml_backend_dl": True}, None),
+    (["libggml-cpu-x64.so", "libggml-hip.so", "libmuse_mask.so"], {"backend": "rocm", "ggml_backend_dl": True}, None),
     (["libggml-cpu-x64.so"], {"backend": "rocm", "ggml_backend_dl": True}, "libggml-hip.so"),
     (["libggml-hip.so", "libggml-cpu-haswell.so"], {"backend": "rocm", "ggml_backend_dl": True}, "libggml-cpu-x64.so"),
-    (["libggml-cpu-x64.so", "libggml-hip.so"], {"backend": "rocm"}, "ggml_backend_dl"),
+    (["libggml-cpu-x64.so", "libggml-hip.so", "libmuse_mask.so"], {"backend": "rocm"}, "ggml_backend_dl"),
     ([], {"backend": "cuda", "cuda_version": "13.2"}, None),
 ])
 def test_rocm_wheels_carry_their_runtime_loaded_modules(tmp_path, modules, provenance, error):
@@ -206,7 +206,7 @@ def test_a_named_executorch_checkout_must_be_the_payloads(tmp_path, monkeypatch,
     if checkout == "other local changes":
         (source / "CMakePresets.json").write_text('{"local": true}\n')
     payload = tmp_path / "payload"
-    for name in ("libggml-cpu-x64.so", "libggml-hip.so", "licenses/libzip/LICENSE", "licenses/stb/LICENSE",
+    for name in ("libggml-cpu-x64.so", "libggml-hip.so", "libmuse_mask.so", "licenses/libzip/LICENSE", "licenses/stb/LICENSE",
                  "licenses/zlib/LICENSE"):
         (payload / name).parent.mkdir(parents=True, exist_ok=True)
         (payload / name).write_text(name)
@@ -258,7 +258,7 @@ def test_a_prebuilt_rocm_payload_stages_from_anywhere(tmp_path, monkeypatch):
     (tmp_path / "main.c").write_text("int main(void) { return 0; }\n")
     (tmp_path / "module.c").write_text("int answer(void) { return 42; }\n")
     subprocess.run(["gcc", str(tmp_path / "main.c"), "-o", str(payload / "muse_glimmer_batching_worker")], check=True)
-    for name in ("libggml-cpu-x64.so", "libggml-cpu-haswell.so", "libggml-hip.so"):
+    for name in ("libggml-cpu-x64.so", "libggml-cpu-haswell.so", "libggml-hip.so", "libmuse_mask.so"):
         subprocess.run(["gcc", "-shared", "-fPIC", str(tmp_path / "module.c"), "-o", str(payload / name)], check=True)
     for name in rocm["PAYLOAD_LICENSES"]:
         (payload / "licenses" / name).mkdir(parents=True)
@@ -337,7 +337,7 @@ def test_cuda_video_wheel_must_link_ffmpeg_and_include_its_source_notice(tmp_pat
 
 
 @pytest.mark.parametrize(("backend", "system", "suffix"), [
-    ("rocm", "Linux", "+rocm10.0"), ("cuda", "Linux", ""), (None, "Linux", ""),
+    ("rocm", "Linux", "+rocm10.0.rdna3"), ("cuda", "Linux", ""), (None, "Linux", ""),
     # Only Linux builds read the backend variable; a Mac build stays the Metal wheel.
     ("rocm", "Darwin", ""),
 ])

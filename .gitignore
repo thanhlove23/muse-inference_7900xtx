@@ -15,5 +15,12 @@ target/
 *.pte
 *.ptd
 *.gguf
-python/src/muse_inference/_vendor/
 python/src/muse_inference/_native/
+
+.testvenv/
+.tmp/
+*.so*
+*.whl
+*.o
+*.ptn
+.fork-git/

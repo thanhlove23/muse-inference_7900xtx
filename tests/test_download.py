@@ -286,7 +286,7 @@ def test_linux_1_0_pull_then_serve(hub, monkeypatch, capsys, quant, mode, vision
     assert ("--dflash" in options) is dflash
     if dflash:
         assert options[options.index("--dflash-n-draft") + 1] == "15"
-    assert options[options.index("--max-context") + 1] == ("131056" if dflash else "131072")
+    assert options[options.index("--max-context") + 1] == ("131056" if dflash else "262144")
     assert options[options.index("--data-path") + 1] == str(model.with_name("aoti_cuda_blob.ptd"))
     assert ("--pos-embed-path" in options) is image
     if image:
@@ -656,7 +656,7 @@ def test_pulled_dflash_setting_and_explicit_overrides(hub, monkeypatch, tmp_path
     download.pull("1.0")
     assert main(["serve"]) == 0
     assert serve.call_args.args[1].dflash is False
-    assert serve.call_args.args[1].context == 131072
+    assert serve.call_args.args[1].context == 262144
 
 
 @pytest.mark.parametrize("path_only", [True, False])
@@ -2127,7 +2127,7 @@ def test_rocm_glimmer_pulls_1_5_with_vision_and_dflash2(hub, publish_snapshot, r
     saved = download.default_model()
     assert saved.files == source.files and saved.path == directory / "model.ptn"
     assert saved.vision == "vision/vision.ptn" and saved.dflash_draft == "dflash2.ptn"
-    assert saved.native_kv_storage == "q4_1"
+    assert saved.native_kv_storage == "fp16"
 
     hub.api.model_info.side_effect = AssertionError("must reuse the cached export offline")
     assert main(["pull", "1.5"]) == 0
@@ -2144,8 +2144,8 @@ def test_rocm_glimmer_pulls_1_5_with_vision_and_dflash2(hub, publish_snapshot, r
     assert settings.tokenizer == "tokenizers/glimmer_1_5"
     assert settings.native_vision_ptn == str(directory / "vision/vision.ptn")
     assert settings.dflash and settings.dflash_draft == str(directory / "dflash2.ptn")
-    assert settings.dflash_n_draft == 7
-    assert settings.native_kv_storage == "q4_1" and settings.context == 131072
+    assert settings.dflash_n_draft == 15
+    assert settings.native_kv_storage == "fp16" and settings.context == 262144
     assert main(["serve", "--native-kv-storage", "fp16", "--no-dflash"]) == 0
     assert serve.call_args.args[1].native_kv_storage == "fp16" and not serve.call_args.args[1].dflash
 

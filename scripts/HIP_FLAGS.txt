@@ -1,0 +1,1 @@
+--offload-compress -O3 -DNDEBUG -std=gnu++17 --offload-arch=gfx1100 -fPIC

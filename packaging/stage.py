@@ -54,6 +54,17 @@ def _inject_serving_factories(source: str) -> str:
         if source.count(old) != 1:
             raise ValueError(f"ExecuTorch serve_batching.py changed; review serving factory integration: {old.strip()}")
         source = source.replace(old, new)
+    if "def _parse_args(" in source and "--offgraph-initial-capacity" not in source:
+        for anchor, extra in (
+            ('    parser.add_argument("--worker-bin", required=True)',
+             '    parser.add_argument("--offgraph-initial-capacity", type=int, default=None, '
+             'help="Native backend: initial off-graph KV cache capacity in rows")'),
+            ('        ("prefix_cache_entries", args.prefix_cache_entries),',
+             '        ("offgraph_initial_capacity", getattr(args, "offgraph_initial_capacity", None)),'),
+        ):
+            if source.count(anchor) != 1:
+                raise ValueError("Review off-graph capacity forwarding for this launcher")
+            source = source.replace(anchor, anchor + "\n" + extra)
     return source
 
 

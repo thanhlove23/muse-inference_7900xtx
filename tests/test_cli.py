@@ -100,7 +100,16 @@ def test_valid_override_repairs_invalid_default_before_validation(tmp_path, monk
     assert serve.call_args.args[1].port == 8001
 
 
-def test_occupied_port_fails_before_loading_native_runtime(tmp_path, monkeypatch, capsys):
+@pytest.fixture
+def ipv4_loopback():
+    try:
+        with socket.create_server(("127.0.0.1", 0)):
+            pass
+    except PermissionError:
+        pytest.skip("Sandbox denies IPv4 loopback sockets")
+
+
+def test_occupied_port_fails_before_loading_native_runtime(ipv4_loopback, tmp_path, monkeypatch, capsys):
     from muse_inference import runtime
 
     model = tmp_path / "model.pte"
@@ -162,7 +171,7 @@ def test_second_bind_failure_releases_first_listener(tmp_path, monkeypatch):
         native.assert_not_called()
 
 
-def test_startup_failure_releases_reserved_port(tmp_path, monkeypatch):
+def test_startup_failure_releases_reserved_port(ipv4_loopback, tmp_path, monkeypatch):
     from muse_inference import runtime
 
     with socket.create_server(("127.0.0.1", 0)) as listener:
@@ -550,8 +559,8 @@ def serve_with_startup_error(tmp_path, monkeypatch):
         app = FastAPI(lifespan=lifespan)
         app.state.telemetry = None
         monkeypatch.setattr(glimmer, "build_app", lambda *args, **kwargs: app)
-        with socket.create_server(("127.0.0.1", 0)) as listener:
-            runtime.serve(tmp_path / "model.ptn", settings, listener)
+        # Startup fails before uvicorn can accept connections.
+        runtime.serve(tmp_path / "model.ptn", settings, Mock(spec=socket.socket))
 
     return serve, WorkerError
 

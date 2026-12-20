@@ -1,0 +1,53 @@
+--- a/ggml/src/ggml-cuda/mmq-vec-dot.cuh
++++ b/ggml/src/ggml-cuda/mmq-vec-dot.cuh
+@@ -357,10 +357,48 @@
+                 for (int l = 0; l < tile_C::ne; ++l) {
+                     const int i = i0 + n*tile_A::I + tile_C::get_i(l);
+                     float2 dmA = __half22float2(x_dm[i*sram_stride + k0/QI8_1]);
+-                    sum[(j0/tile_C::J + n)*tile_C::ne + l] += dmA.x*dsB.x*C.x[l];
+-                    sum[(j0/tile_C::J + n)*tile_C::ne + l] += dmA.y*dsB.y;
++                    float2 b = dsB;
++#if defined(__gfx1100__) && (defined(MUSE_LOW) || defined(MUSE_HIGH))
++                    if constexpr (type == GGML_TYPE_Q4_K && J == 128 && !fallback) {
++                        // Non-volatile identity keeps converted operands in FP32; allow CSE across outputs.
++#ifdef MUSE_LOW
++                        asm("" : "+v"(dmA.x));
++                        asm("" : "+v"(b.x));
++#endif
++#ifdef MUSE_HIGH
++                        asm("" : "+v"(dmA.y));
++                        asm("" : "+v"(b.y));
++#endif
++                    }
++#endif
++                    sum[(j0/tile_C::J + n)*tile_C::ne + l] += dmA.x*b.x*C.x[l];
++                    sum[(j0/tile_C::J + n)*tile_C::ne + l] += dmA.y*b.y;
+                 }
+             }
++#if defined(__gfx1100__) && (defined(MUSE_PAIR) || defined(MUSE_QUAD))
++            if constexpr (type == GGML_TYPE_Q4_K && J == 128 && !fallback) {
++#if defined(MUSE_SINGLE)
++                constexpr int group = 1;
++#elif defined(MUSE_TRIPLE)
++                constexpr int group = 3;
++#elif defined(MUSE_PAIR)
++                constexpr int group = 2;
++#else
++                constexpr int group = 4;
++#endif
++                if ((j0/tile_C::J + 1) % group == 0 && j0 + ntx*tile_C::J < J) {
++#if defined(MUSE_MATRIX)
++                    __builtin_amdgcn_sched_barrier(0x8);
++#elif defined(MUSE_ALU)
++                    __builtin_amdgcn_sched_barrier(0x6);
++#elif defined(MUSE_READ)
++                    __builtin_amdgcn_sched_barrier(0x100); // Allow LDS reads across groups.
++#else
++                    __builtin_amdgcn_sched_barrier(0);
++#endif
++                }
++            }
++#endif
+         }
+     }
+ #else

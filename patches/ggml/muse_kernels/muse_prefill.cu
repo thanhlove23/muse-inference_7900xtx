@@ -1,0 +1,207 @@
+#include "uniform.h"
+#include "lt.h"
+#include "common.cuh"
+#include "dispatch.h"
+#include "q4k_to_f16.cuh"
+#define DEVICE_LIB
+#include "w4a8_k256.cuh"
+#include "muse_decode_w4a16_v3.cuh"
+#include <mutex>
+#include <map>
+#include <unordered_map>
+
+extern "C" __global__ void muse_q4k_check_uniform_kernel(const uint8_t* w, size_t nblocks,
+                                                         int* non_uniform_flag) {
+    size_t i = blockIdx.x*256 + threadIdx.x;
+    if (i >= nblocks) return;
+    if (nonuniform_scales(w+144*i+4)) atomicExch(non_uniform_flag,1);
+}
+
+namespace {
+struct WeightKey {
+    const void *data;
+    int64_t k,n;
+    ggml_backend_buffer_t buffer;
+    bool operator==(const WeightKey &o) const {
+        return data==o.data && k==o.k && n==o.n && buffer==o.buffer;
+    }
+    struct Hash {
+        size_t operator()(const WeightKey &a) const {
+            return (uintptr_t(a.data)>>4) ^ uintptr_t(a.buffer) ^ (size_t(a.k)<<16) ^ a.n;
+        }
+    };
+};
+bool uniform(ggml_cuda_pool &pool, const ggml_tensor *w, hipStream_t stream, bool capturing) {
+    static std::mutex mutex;
+    static std::unordered_map<WeightKey,bool,WeightKey::Hash> cache;
+    WeightKey key{w->data,w->ne[0],w->ne[1],w->buffer};
+    bool stable=w->buffer && ggml_backend_buffer_get_usage(w->buffer)==GGML_BACKEND_BUFFER_USAGE_WEIGHTS;
+    std::unique_lock<std::mutex> lock(mutex,std::defer_lock);
+    if (stable) {
+        lock.lock();
+        auto it=cache.find(key);
+        if (it!=cache.end()) return it->second;
+    }
+    if (capturing) return false;
+    size_t count=key.k*key.n/256;
+    ggml_cuda_pool_alloc<int> flag(pool,1);
+    int bad=1;
+    CUDA_CHECK(hipMemsetAsync(flag.get(),0,sizeof(int),stream));
+    muse_q4k_check_uniform_kernel<<<(count+255)/256,256,0,stream>>>(
+        static_cast<const uint8_t*>(key.data),count,flag.get());
+    CUDA_CHECK(hipGetLastError());
+    CUDA_CHECK(hipMemcpyAsync(&bad,flag.get(),sizeof(int),hipMemcpyDeviceToHost,stream));
+    CUDA_CHECK(hipStreamSynchronize(stream));
+    if (stable) cache.emplace(key,!bad);
+    return !bad;
+}
+
+constexpr size_t budget=32u<<20;
+struct Plan {
+    LtApi &api;
+    hipblasLtMatmulDesc_t op{};
+    hipblasLtMatrixLayout_t w{},a{},y{};
+    hipblasLtMatmulPreference_t pref{};
+    hipblasLtMatmulHeuristicResult_t best{};
+    bool ready=false;
+    explicit Plan(LtApi &api):api(api){}
+    ~Plan() {
+        if (pref) api.MatmulPreferenceDestroy(pref);
+        for (auto d:{w,a,y}) if (d) api.MatrixLayoutDestroy(d);
+        if (op) api.MatmulDescDestroy(op);
+    }
+    void init(hipblasLtHandle_t handle,int m,int k,int n) {
+        int count=0;
+        hipblasLtMatmulHeuristicResult_t algos[16]{};
+#define CHECK(expr) if ((expr)!=HIPBLAS_STATUS_SUCCESS) return
+        CHECK(api.MatmulDescCreate(&op,HIPBLAS_COMPUTE_32F,HIP_R_32F));
+        hipblasOperation_t t=HIPBLAS_OP_T,id=HIPBLAS_OP_N;
+        CHECK(api.MatmulDescSetAttribute(op,HIPBLASLT_MATMUL_DESC_TRANSA,&t,sizeof t));
+        CHECK(api.MatmulDescSetAttribute(op,HIPBLASLT_MATMUL_DESC_TRANSB,&id,sizeof id));
+        // Column-major Y[N,M] = transpose(W[K,N]) * A[K,M].
+        CHECK(api.MatrixLayoutCreate(&w,HIP_R_16F,k,n,k));
+        CHECK(api.MatrixLayoutCreate(&a,HIP_R_16F,k,m,k));
+        CHECK(api.MatrixLayoutCreate(&y,HIP_R_16F,n,m,n));
+        CHECK(api.MatmulPreferenceCreate(&pref));
+        uint64_t bytes=budget;
+        CHECK(api.MatmulPreferenceSetAttribute(pref,HIPBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES,
+                                                   &bytes,sizeof bytes));
+        CHECK(api.MatmulAlgoGetHeuristic(handle,op,w,a,y,y,pref,16,algos,&count));
+#undef CHECK
+        if (count && algos[0].state==HIPBLAS_STATUS_SUCCESS && algos[0].workspaceSize<=budget) {
+            best=algos[0];
+            ready=true;
+        }
+    }
+};
+struct Device {
+    LtApi api;
+    hipblasLtHandle_t handle{};
+    std::map<std::tuple<int,int,int>,Plan> plans;
+    Device() {
+        if (api.load() && api.Create(&handle)!=HIPBLAS_STATUS_SUCCESS) handle=nullptr;
+    }
+    ~Device() {
+        plans.clear();
+        if (handle) api.Destroy(handle);
+    }
+};
+bool run_lt(ggml_backend_cuda_context &ctx, const uint4 *raw, const float *x, float *out,
+            int m,int k,int n,bool fast,hipStream_t stream) {
+    static std::mutex mutex;
+    static std::map<int,Device> devices;
+    std::lock_guard<std::mutex> lock(mutex);
+    auto &d=devices[ctx.device];
+    if (!d.handle) return false;
+    auto [it,fresh]=d.plans.try_emplace(std::make_tuple(m,k,n),d.api);
+    auto &p=it->second;
+    if (fresh) p.init(d.handle,m,k,n);
+    if (!p.ready) return false;
+    auto &pool=ctx.pool();
+    ggml_cuda_pool_alloc<uint4> w(pool,k*n/8);
+    ggml_cuda_pool_alloc<uint2> a(pool,m*k/4),y(pool,m*n/4);
+    ggml_cuda_pool_alloc<char> scratch(pool);
+    size_t bytes=p.best.workspaceSize;
+    if (bytes) scratch.alloc(bytes);
+    unsigned blocks=k*n/256;
+    if (fast) dequant_q4k_uniform_to_f16<<<(blocks+7)/8,256,0,stream>>>(raw,w.get(),blocks);
+    else dequant_q4k_general_to_f16<<<(blocks+7)/8,256,0,stream>>>(raw,w.get(),blocks);
+    f32_to_f16_vec<<<(m*k+1023u)/1024,256,0,stream>>>(reinterpret_cast<const float4*>(x),a.get(),m*k/4);
+    CUDA_CHECK(hipGetLastError());
+    const float one=1,zero=0;
+    if (d.api.Matmul(d.handle,p.op,&one,w.get(),p.w,a.get(),p.a,&zero,y.get(),p.y,
+                     y.get(),p.y,&p.best.algo,scratch.get(),bytes,stream)!=HIPBLAS_STATUS_SUCCESS)
+        return false;
+    f16_to_f32_vec<<<(m*n+1023u)/1024,256,0,stream>>>(y.get(),reinterpret_cast<float4*>(out),m*n/4);
+    return true;
+}
+}
+
+bool muse_run(ggml_backend_cuda_context &ctx,muse::Mode mode,const ggml_tensor *w,
+              const float *x,float *out,int m,hipStream_t stream,muse::Decode d) {
+    if ((uintptr_t(w->data)|uintptr_t(x)|uintptr_t(out))&15) return false;
+    int k=w->ne[0],n=w->ne[1];
+    hipStreamCaptureStatus cap;
+    CUDA_CHECK(hipStreamIsCapturing(stream,&cap));
+    bool fast=uniform(ctx.pool(),w,stream,cap!=hipStreamCaptureStatusNone);
+    if (mode==muse::Decode16) {
+        if (!fast) return false;
+        const auto plan=muse::decode_plan(d.mode,n,k,d.force_parts);
+        const auto kind=plan.kind;
+        const int parts=plan.parts;
+        if (kind==muse::Kernel::None) return false;
+        int b=k/256;
+        GGML_ASSERT(parts>=1 && parts<=b);
+        size_t size=size_t(m)*n;
+        auto &pool=ctx.pool();
+        ggml_cuda_pool_alloc<decode::H> h(pool,size_t(b)*256);
+        ggml_cuda_pool_alloc<float> sums(pool,size_t(b)*16), partial(pool);
+        if (parts>1) partial.alloc(size*parts);
+        decode::pack_a_wmma<<<b,128,0,stream>>>(x,h.get(),sums.get(),m,b);
+        CUDA_CHECK(hipGetLastError());
+        auto weights=static_cast<const decode::Block*>(w->data);
+        auto y=parts>1 ? partial.get() : out;
+        const dim3 grid(n/64,1,parts);
+        static std::once_flag v2,n64,n128;
+        auto log_kind=[&](std::once_flag &once,const char *label) {
+            std::call_once(once,[&] {
+                fprintf(stderr,"[muse-decode] kind=%s mode=%d M=%d K=%d N=%d parts=%d uniform=%d\n",
+                        label,int(d.mode),m,k,n,parts,fast);
+            });
+        };
+        if (kind==muse::Kernel::V3_N128) {
+            decode::wmma_v3_coal_n128<<<dim3((n+127)/128,1,parts),128,0,stream>>>(h.get(),sums.get(),weights,y,m,n,b);
+        } else if (kind==muse::Kernel::V3_N64) {
+            decode::wmma_v3_coal_n64<<<grid,128,0,stream>>>(h.get(),sums.get(),weights,y,m,n,b);
+        } else {
+            decode::wmma_v2_pipe<false><<<grid,128,0,stream>>>(h.get(),sums.get(),weights,y,m,n,b);
+        }
+        CUDA_CHECK(hipGetLastError());
+        if (parts>1) {
+            decode::reduce_parts<<<(size+1023)/1024,256,0,stream>>>(
+                reinterpret_cast<const float4*>(partial.get()),reinterpret_cast<float4*>(out),size/4,parts);
+            CUDA_CHECK(hipGetLastError());
+        }
+        if (kind==muse::Kernel::V3_N128) log_kind(n128,"v3n128");
+        else if (kind==muse::Kernel::V3_N64) log_kind(n64,"v3n64");
+        else log_kind(v2,"v2");
+        return true;
+    }
+    if (mode==muse::K256) {
+        if (!fast) return false;
+        int blocks=m*(k/256);
+        ggml_cuda_pool_alloc<int8_t> q(ctx.pool(),m*k);
+        ggml_cuda_pool_alloc<float2> meta(ctx.pool(),blocks);
+        quantize_a8_k256<<<(blocks+3)/4,128,0,stream>>>(x,q.get(),meta.get(),blocks);
+        dim3 grid(8*(n/128),(m+511)/512);
+        tile64x128_k64<<<grid,128,0,stream>>>(reinterpret_cast<I4*>(q.get()),meta.get(),
+            static_cast<const Q4*>(w->data),out,m,n,k/256);
+    } else if (!run_lt(ctx,static_cast<const uint4*>(w->data),x,out,m,k,n,fast,stream)) return false;
+    CUDA_CHECK(hipGetLastError());
+    static std::once_flag once;
+    std::call_once(once,[=] {
+        fprintf(stderr,"[muse-prefill] mode=%s M=%d K=%d N=%d uniform=%d\n",
+                mode==muse::Lt?"1a":"1b",m,k,n,fast);
+    });
+    return true;
+}
