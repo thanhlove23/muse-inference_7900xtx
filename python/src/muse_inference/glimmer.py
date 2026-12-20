@@ -715,6 +715,9 @@ def native_rocm_worker_environment(settings: Settings, base_env: dict[str, str] 
         env.setdefault("GGML_CUDA_DISABLE_GRAPHS", "1")
     env.setdefault("MUSE_PREFILL_MODE", "1b")
     env.setdefault("MUSE_DECODE_W4A16", "1")
+    env.setdefault("MUSE_DECODE_KV256", "2")
+    env.setdefault("MUSE_DECODE_KV_PARTS", "13")
+    env.setdefault("MUSE_DECODE_QGO", "2")
     env.setdefault("MUSE_VISION_DEVICE", default_vision_device(settings.native_kv_storage))
     env.setdefault("MUSE_LOG_TURNS", "1")
     return env

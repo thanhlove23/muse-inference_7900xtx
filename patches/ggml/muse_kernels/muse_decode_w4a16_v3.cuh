@@ -204,3 +204,59 @@ KERNEL(wmma_v3_coal_n128,2,true)
 #undef ORDER
 #undef DEV
 }
+
+namespace decode {
+// Each wave owns every eighth superblock. A lane visits the same byte
+// position in all four 64-element groups, sharing eight FP32 loads across R rows.
+template<int R>
+__global__ __launch_bounds__(256) void kv256_w4a16_single(
+        const float *__restrict__ x,const Block *__restrict__ w,float *out,int M) {
+    constexpr int B=26;
+    const int wave=threadIdx.x/32,l=threadIdx.x%32,n=blockIdx.x*R;
+    __shared__ float partial[8][16][R];
+    // Reuse dequantized weights for four tokens without staging a packed A.
+    for(int base=0;base<M;base+=4) {
+        A4 acc[R]={};
+        #pragma unroll 1
+        for(int b=wave;b<B;b+=8) {
+            A4 a[8]={};
+            #pragma unroll
+            for(int j=0;j<4;j++) {
+                if(base+j<M) {
+                    #pragma unroll
+                    for(int i=0;i<8;i++) a[i][j]=x[((base+j)*B+b)*256+32*i+l];
+                }
+            }
+            #pragma unroll
+            for(int r=0;r<R;r++) {
+                const Block &v=w[(n+r)*B+b];
+                float d=float(v.d)*(v.s[0]&63), bias=float(v.dm)*(v.s[4]&63);
+                #pragma unroll
+                for(int i=0;i<8;i++) {
+                    unsigned q=(v.q[32*(i/2)+l]>>(4*(i%2)))&15;
+                    float weight=__builtin_fmaf(d,float(q),-bias);
+                    #pragma unroll
+                    for(int j=0;j<4;j++) acc[r][j]=__builtin_fmaf(a[i][j],weight,acc[r][j]);
+                }
+            }
+        }
+        #pragma unroll
+        for(int r=0;r<R;r++) {
+            #pragma unroll
+            for(int j=0;j<4;j++) {
+                float t=acc[r][j];
+                for(int i=16;i;i>>=1) t+=__shfl_down(t,i,32);
+                if(!l) partial[wave][base+j][r]=t;
+            }
+        }
+    }
+    __syncthreads();
+    int m=threadIdx.x/R,r=threadIdx.x%R;
+    if(m<M) {
+        float y=0;
+        #pragma unroll
+        for(int i=0;i<8;i++) y+=partial[i][m][r];
+        out[m*256+n+r]=y;
+    }
+}
+}

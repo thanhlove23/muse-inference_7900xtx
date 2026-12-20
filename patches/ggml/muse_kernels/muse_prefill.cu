@@ -150,6 +150,27 @@ bool muse_run(ggml_backend_cuda_context &ctx,muse::Mode mode,const ggml_tensor *
         const auto kind=plan.kind;
         const int parts=plan.parts;
         if (kind==muse::Kernel::None) return false;
+        const bool kv=n==256 && k==6656;
+        const bool qgo=(n==4096 && k==6656) || (n==6656 && k==4096);
+        if (kv || qgo) {
+            static std::once_flag kv_seen,qgo_seen;
+            std::call_once(kv?kv_seen:qgo_seen,[&] {
+                const char *name=kind==muse::Kernel::KV_SINGLE?"single":
+                                 kind==muse::Kernel::V3_N64?"v3":"v2";
+                fprintf(stderr,"[muse-ab] %s %s P%d M%d K%d N%d\n",
+                        kv?"kv":"qgo",name,parts,m,k,n);
+            });
+        }
+        if (kind==muse::Kernel::KV_SINGLE) {
+            if (m<5 || m>16 || n!=256 || k!=6656) return false;
+            static const long rows=muse::number(getenv("MUSE_DECODE_KV_ROWS"),4);
+            auto v=static_cast<const decode::Block*>(w->data);
+            if (rows==16) decode::kv256_w4a16_single<16><<<16,256,0,stream>>>(x,v,out,m);
+            else if (rows==8) decode::kv256_w4a16_single<8><<<32,256,0,stream>>>(x,v,out,m);
+            else decode::kv256_w4a16_single<4><<<64,256,0,stream>>>(x,v,out,m);
+            CUDA_CHECK(hipGetLastError());
+            return true;
+        }
         int b=k/256;
         GGML_ASSERT(parts>=1 && parts<=b);
         size_t size=size_t(m)*n;

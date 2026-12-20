@@ -26,7 +26,7 @@ inline bool eligible(Mode mode, long threshold, int64_t m, int64_t k, int64_t n,
 #include <cassert>
 namespace muse {
 enum class DecodeMode { Off, Full, Hybrid };
-enum class Kernel { None, V2_PIPE, V3_N64, V3_N128 };
+enum class Kernel { None, KV_SINGLE, V2_PIPE, V3_N64, V3_N128 };
 struct DecodePlan { Kernel kind; int parts; };
 struct Decode {
     DecodeMode mode;
@@ -46,10 +46,28 @@ inline Decode decode_config(const char *enable,const char *lo,const char *hi,
     return {mode,m,std::clamp(number(hi,16),m,16L),
             std::max(1L,number(nmin,1024)),number(parts,0)};
 }
+inline long kv_mode() {
+    static const long v=number(getenv("MUSE_DECODE_KV256"),1);
+    return v>=1 && v<=3 ? v : 0;
+}
 inline DecodePlan decode_plan(DecodeMode mode,int64_t n,int64_t k,long force=0) {
     const auto b=k/256;
     if (mode==DecodeMode::Off || b<1 || n<1 ||
         (mode==DecodeMode::Hybrid && n>=16384 && n<65536)) return {Kernel::None,1};
+    if (n==256 && k==6656) {
+        static const long p=number(getenv("MUSE_DECODE_KV_PARTS"),26);
+        switch (kv_mode()) {
+            case 1: return {Kernel::KV_SINGLE,1};
+            case 2: return {Kernel::V3_N64,p==13?13:26};
+            case 3: return {Kernel::V2_PIPE,p==13?13:26};
+            default: return {Kernel::None,1};
+        }
+    }
+    if ((n==4096 && k==6656) || (n==6656 && k==4096)) {
+        static const long q=number(getenv("MUSE_DECODE_QGO"),0);
+        if (q==1 || q==2) return {Kernel::V3_N64,q==1?4:2};
+        if (q==3) return {Kernel::V2_PIPE,8};
+    }
     Kernel kind=n>=65536 ? Kernel::V3_N128 :
                 (n>=16384 || k>=12288) ? Kernel::V3_N64 : Kernel::V2_PIPE;
     int p=n>=65536 ? 1 : n<16384 && b>=16 ? 4 : b>=8 ? 2 : 1;
@@ -63,7 +81,7 @@ inline bool eligible_decode(Decode d,int64_t m,int64_t k,int64_t n,
     // MMQ fallback for N%128==64 is valid here, including the lm_head tail.
     return d.mode!=DecodeMode::Off && rdna3 && q4k && q8 && !fusion && !ids &&
         flat && contiguous && !(addresses&15) && m>=1 && m>=d.min_m && m<=d.max_m &&
-        m<=16 && k>0 && n>=d.min_n && k%256==0 && n%64==0 &&
+        m<=16 && k>0 && ((n==256 && k==6656) ? m>=5 : n>=d.min_n) && k%256==0 && n%64==0 &&
         k<=INT32_MAX/m && n<=INT32_MAX/m && n<=INT32_MAX/(k/256) &&
         decode_plan(d.mode,n,k,d.force_parts).kind!=Kernel::None;
 }

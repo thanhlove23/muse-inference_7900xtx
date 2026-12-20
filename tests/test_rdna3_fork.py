@@ -59,6 +59,9 @@ def test_defaults(monkeypatch):
         GGML_HIP_RMSNORM_VEC_FIX="0",
         MUSE_PREFILL_MODE="1b",
         MUSE_DECODE_W4A16="1",
+        MUSE_DECODE_KV256="2",
+        MUSE_DECODE_KV_PARTS="13",
+        MUSE_DECODE_QGO="2",
         MUSE_VISION_DEVICE="cpu",
         MUSE_LOG_TURNS="1",
     )
