@@ -1,0 +1,113 @@
+diff --git a/examples/models/muse-glimmer/runtime/backend_factory.cpp b/examples/models/muse-glimmer/runtime/backend_factory.cpp
+--- a/examples/models/muse-glimmer/runtime/backend_factory.cpp
++++ b/examples/models/muse-glimmer/runtime/backend_factory.cpp
+@@ -22,12 +22,15 @@
+ #include <executorch/examples/models/muse-glimmer/runtime/engine/native_vision_inputs.h>
+ #include <executorch/extension/llm/runner/constants.h>
+ #include <algorithm>
++#include <cctype>
+ #include <cstdio>
++#include <cstdlib>
+ #include <exception>
+ #include <filesystem>
+ #include <fstream>
+ #include <string>
+ #include <system_error>
++#include <thread>
+ #include <vector>
+ #endif
+ #if defined(EXECUTORCH_BUILD_CUDA)
+@@ -311,7 +314,43 @@
+       .kv_quant_impl = config.kv_quant_impl,
+       .offgraph_initial_capacity = config.offgraph_initial_capacity};
+   if (vision) {
+-    target.prepared_prefill = vision->provider(target.execution_policy);
++    const char* vision_dev = std::getenv("MUSE_VISION_DEVICE");
++    std::string vision_dev_str = vision_dev != nullptr ? vision_dev : "";
++    std::transform(
++        vision_dev_str.begin(),
++        vision_dev_str.end(),
++        vision_dev_str.begin(),
++        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
++    const bool vision_cpu = vision_dev_str == "cpu";
++    if (vision_cpu && options.device != ptn::GgmlDevice::Cpu) {
++      ptn::GgmlEngineOptions vision_options = options;
++      vision_options.device = ptn::GgmlDevice::Cpu;
++      vision_options.gpu_backend.clear();
++      ptn::EngineExecutionPolicy vision_policy = target.execution_policy;
++      if (const char* vt = std::getenv("MUSE_VISION_THREADS");
++          vt != nullptr && *vt != '\0') {
++        const int parsed = std::atoi(vt);
++        if (parsed > 0) {
++          vision_policy.cpu_threads = parsed;
++        }
++      }
++      if (vision_policy.cpu_threads <= 0) {
++        const unsigned hw = std::thread::hardware_concurrency();
++        vision_policy.cpu_threads = static_cast<int>(hw > 2 ? hw / 2 : 1);
++      }
++      vision_options.cpu_threads = vision_policy.cpu_threads;
++      std::fprintf(
++          stderr,
++          "Muse Glimmer native: vision_encoder on CPU (%d threads, 0 MiB GPU VRAM)\n",
++          vision_policy.cpu_threads);
++      target.prepared_prefill = vision->provider(
++          vision_policy,
++          [vision_options] {
++            return ptn::GgmlEngineHost::create(vision_options);
++          });
++    } else {
++      target.prepared_prefill = vision->provider(target.execution_policy);
++    }
+     target.prepare_decoder_embeddings = true;
+   }
+   std::unique_ptr<batching::Executor> executor;
+diff --git a/examples/models/muse-glimmer/runtime/engine/native_vision_bridge.cpp b/examples/models/muse-glimmer/runtime/engine/native_vision_bridge.cpp
+--- a/examples/models/muse-glimmer/runtime/engine/native_vision_bridge.cpp
++++ b/examples/models/muse-glimmer/runtime/engine/native_vision_bridge.cpp
+@@ -37,12 +37,19 @@
+       prefill_(encoder_.hidden_width()) {}
+ 
+ ptn::NativePreparedPrefill NativeVisionBridge::provider(
+-    ptn::EngineExecutionPolicy policy) {
++    ptn::EngineExecutionPolicy policy,
++    std::function<std::unique_ptr<ptn::EngineHost>()> make_host) {
+   auto result = prefill_.provider();
+   result.initialize = [bridge = shared_from_this(),
+-                       policy](ptn::EngineHost& host) {
++                       policy,
++                       make_host = std::move(make_host)](ptn::EngineHost& host) {
+     try {
+-      bridge->encoder_.initialize(host, policy);
++      if (make_host) {
++        bridge->own_host_ = make_host();
++        bridge->encoder_.initialize(*bridge->own_host_, policy);
++      } else {
++        bridge->encoder_.initialize(host, policy);
++      }
+     } catch (const std::exception& error) {
+       std::fprintf(
+           stderr,
+diff --git a/examples/models/muse-glimmer/runtime/engine/native_vision_bridge.h b/examples/models/muse-glimmer/runtime/engine/native_vision_bridge.h
+--- a/examples/models/muse-glimmer/runtime/engine/native_vision_bridge.h
++++ b/examples/models/muse-glimmer/runtime/engine/native_vision_bridge.h
+@@ -36,7 +36,9 @@
+   }
+   NativeVisionBridge(Key, const std::string& path, size_t operator_max_patches);
+ 
+-  ptn::NativePreparedPrefill provider(ptn::EngineExecutionPolicy policy);
++  ptn::NativePreparedPrefill provider(
++      ptn::EngineExecutionPolicy policy,
++      std::function<std::unique_ptr<ptn::EngineHost>()> make_host = {});
+   // `decoder` returns the executor that embeds the text rows. The executor
+   // calls it on its engine thread each time it fills a slice's image rows,
+   // after it initializes, so a speculative executor can name its base then.
+@@ -62,6 +64,8 @@
+   }
+ 
+  private:
++  // Destroyed after encoder_ so encoder_'s context/executable outlive nothing.
++  std::unique_ptr<ptn::EngineHost> own_host_;
+   NativeVisionEncoder encoder_;
+   // What, besides the image, shapes its rows; part of every image's key.
+   std::string key_domain_;

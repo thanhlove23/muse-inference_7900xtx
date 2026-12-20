@@ -125,7 +125,10 @@ def auto_fit_context(
         return requested
     free_bytes, _total_bytes = vram
     draft_bytes = draft.stat().st_size if draft and draft.is_file() else 0
-    vision_bytes = vision.stat().st_size if vision and vision.is_file() else 0
+    has_vision = bool(vision and vision.is_file())
+    vision_device = os.environ.get("MUSE_VISION_DEVICE", "cpu").strip().lower()
+    vision_on_gpu = has_vision and vision_device != "cpu"
+    vision_bytes = vision.stat().st_size if vision_on_gpu else 0
     prefill_mode = os.environ.get("MUSE_PREFILL_MODE", "1b").strip().lower()
     try:
         reserve_mib = int(os.environ.get("MUSE_VRAM_RESERVE_MIB", str(DEFAULT_RESERVE_MIB)))
@@ -143,9 +146,10 @@ def auto_fit_context(
         reserve_mib=reserve_mib,
     )
     if fitted < requested:
+        vision_label = "gpu" if vision_on_gpu else ("cpu" if has_vision else "off")
         print(
             f"[Muse] Auto-context: {fitted} (from {requested}; free VRAM {free_bytes / MIB:.0f} MiB, "
-            f"reserve {reserve_mib} MiB, vision={'on' if vision_bytes else 'off'}; "
+            f"reserve {reserve_mib} MiB, vision={vision_label}; "
             "--context or MUSE_AUTO_CONTEXT=0 overrides)",
             file=sys.stderr,
             flush=True,

@@ -709,6 +709,7 @@ def native_rocm_worker_environment(settings: Settings, base_env: dict[str, str] 
     env.setdefault("GGML_HIP_RMSNORM_VEC_FIX", "0")
     env.setdefault("MUSE_PREFILL_MODE", "1b")
     env.setdefault("MUSE_DECODE_W4A16", "1")
+    env.setdefault("MUSE_VISION_DEVICE", "cpu")
     env.setdefault("MUSE_LOG_TURNS", "1")
     return env
 

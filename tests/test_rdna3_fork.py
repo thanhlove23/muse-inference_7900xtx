@@ -59,6 +59,7 @@ def test_defaults(monkeypatch):
         GGML_HIP_RMSNORM_VEC_FIX="0",
         MUSE_PREFILL_MODE="1b",
         MUSE_DECODE_W4A16="1",
+        MUSE_VISION_DEVICE="cpu",
         MUSE_LOG_TURNS="1",
     )
     env = glimmer.native_rocm_worker_environment(s, {"LD_LIBRARY_PATH": "/existing"})
@@ -344,9 +345,17 @@ def test_vram_auto_context_sizing(tmp_path, monkeypatch, capsys):
             f.truncate(sz)
     monkeypatch.delenv("MUSE_AUTO_CONTEXT", raising=False)
     monkeypatch.delenv("MUSE_VRAM_RESERVE_MIB", raising=False)
+    monkeypatch.delenv("MUSE_VISION_DEVICE", raising=False)
+    # Default MUSE_VISION_DEVICE=cpu uses 0 MiB GPU VRAM -> full 262,144 even with vision.ptn
+    assert auto_fit_context(m, requested=262144, draft=d, vision=v, kv_storage="fp16", concurrency=1, drm_root=drm) == 262144
+    assert capsys.readouterr().err == ""
+
+    # MUSE_VISION_DEVICE=gpu accounts for vision.ptn + workspace and auto-fits (~162K)
+    monkeypatch.setenv("MUSE_VISION_DEVICE", "gpu")
     fitted = auto_fit_context(m, requested=262144, draft=d, vision=v, kv_storage="fp16", concurrency=1, drm_root=drm)
     assert fitted == v_ctx
-    assert f"Auto-context: {v_ctx}" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert f"Auto-context: {v_ctx}" in err and "vision=gpu" in err
 
     # Explicit --context and MUSE_AUTO_CONTEXT=0 both bypass auto-clamping
     tok = set_explicit_context(True)

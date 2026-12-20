@@ -28,8 +28,9 @@ muse-inference serve
 ```
 
 - Default endpoint: `http://127.0.0.1:8080/v1` (change with `--port 8000`, local model with `--model /path/to/model.ptn`, custom draft with `--dflash-draft /path/to/dflash2.ptn`, target-only with `--no-dflash`).
-- `muse-inference pull glimmer` defaults to text-only `native-int4` (262K context, ~21.9 GiB VRAM) so 24 GiB cards do not eagerly load the 1.7 GiB GPU vision encoder. For multimodal use, run `muse-inference pull glimmer --vision` **once** — it is saved as your default selection, so subsequent `muse-inference serve` runs enable vision automatically (run `muse-inference pull glimmer` once to switch back to text-only offline without re-downloading).
-- **Automatic VRAM-aware max context**: on single-session ROCm GPU runs (unless `--context` is explicitly passed), `muse-inference serve` reads live AMDGPU free VRAM, keeps a `1,536 MiB` desktop/compositor reserve (`MUSE_VRAM_RESERVE_MIB`), and automatically sizes context up to `262,144` (e.g. full `262K` text-only or `~162K` with vision on an idle 24 GiB RX 7900 XTX, scaling automatically if desktop apps use VRAM or on larger GPUs). With `--concurrency 2+`, single-owner rolling KV defaults off — lower `--context` accordingly.
+- `muse-inference pull glimmer` defaults to text-only `native-int4` (262K context, ~21.9 GiB VRAM). For multimodal use, run `muse-inference pull glimmer --vision` **once** — it is saved as your default selection, so subsequent `muse-inference serve` runs enable vision automatically (run `muse-inference pull glimmer` once to switch back to text-only offline without re-downloading).
+- **CPU vision offload (`MUSE_VISION_DEVICE=cpu`, default)**: runs the 1.7 GiB `vision/vision.ptn` encoder on CPU (**0 MiB GPU VRAM**; `MUSE_VISION_THREADS` defaults to half of logical CPUs), so **full 262K context + FP16 Rolling KV + DFlash2 K15 + Vision** all fit simultaneously on a 24 GiB RX 7900 XTX (`0 ms` impact on text-only turns; ~2–6 s/image on multi-core CPU, cached by prefix cache on reuse). Set `MUSE_VISION_DEVICE=gpu` if you prefer faster per-image encoding (~0.1–0.6 s/image) — auto-context then adjusts context to ~162K on an idle 24 GiB GPU.
+- **Automatic VRAM-aware max context**: on single-session ROCm GPU runs (unless `--context` is explicitly passed), `muse-inference serve` reads live AMDGPU free VRAM, keeps a `1,536 MiB` desktop/compositor reserve (`MUSE_VRAM_RESERVE_MIB`), and automatically sizes context up to `262,144` (full `262K` with text-only or CPU vision on an idle 24 GiB RX 7900 XTX, `~162K` with `MUSE_VISION_DEVICE=gpu`, scaling automatically if desktop apps use VRAM or on larger GPUs). With `--concurrency 2+`, single-owner rolling KV defaults off — lower `--context` accordingly.
 
 ### Measured Performance (RX 7900 XTX 24 GiB, 262K Context, ABBA)
 
@@ -74,6 +75,8 @@ MUSE_PREFILL_MODE=1a muse-inference serve
 |---|---|---|
 | `MUSE_PREFILL_MODE` | `1b` (`W4A8-K256`) | `0` / `base` (baseline), `1a` (`hipBLASLt` W4A16, ~+815 MiB VRAM) |
 | `MUSE_DECODE_W4A16` | `1` (full `v3`) | `0` (off), `2` (hybrid) |
+| `MUSE_VISION_DEVICE` | `cpu` (0 MiB GPU VRAM) | `gpu` (faster image encode, ~2.2 GiB VRAM, auto-context ~162K on 24 GiB) |
+| `MUSE_VISION_THREADS` | `hw_threads / 2` | positive integer CPU threads for CPU vision encoder |
 | `MUSE_LOCAL_ROLLING_KV` | `1` (`concurrency=1`) | `0` (off; single-session only) |
 | `MUSE_AUTO_CONTEXT` | `1` (auto-fit to free VRAM) | `0` (disable; `--context` always overrides) |
 | `MUSE_VRAM_RESERVE_MIB` | `1536` (1.5 GiB headroom) | integer MiB reserved for display/desktop |
@@ -104,8 +107,9 @@ muse-inference serve
 ```
 
 - 기본 주소는 `http://127.0.0.1:8080/v1`입니다. 포트 변경은 `--port 8000`, 로컬 모델 경로는 `--model /path/to/model.ptn`, 별도 드래프트 지정은 `--dflash-draft /path/to/dflash2.ptn`, 드래프트 해제는 `--no-dflash`를 사용하세요.
-- `muse-inference pull glimmer` 기본값은 텍스트 전용 `native-int4`(262K · 약 21.9 GiB)로, 1.7 GiB 비전 인코더가 불필요하게 올라가는 것을 막습니다. 비전이 필요하면 `muse-inference pull glimmer --vision`을 **최초 1회만** 실행해 두면 기본 선택으로 저장되어 이후 `muse-inference serve`부터 자동으로 비전 모드로 뜹니다(다시 텍스트 전용 262K로 바꿀 때도 `muse-inference pull glimmer`를 한 번만 치면 재다운로드 없이 오프라인으로 바로 전환됩니다).
-- **실시간 여유 VRAM 기반 최대 컨텍스트 자동 산정**: 단일 세션 ROCm GPU 실행 시(`--context`를 직접 지정하지 않으면) 실제 AMDGPU 여유 VRAM을 읽어 기본 `1,536 MiB` 데스크톱 여유(`MUSE_VRAM_RESERVE_MIB`)를 남기고 `262,144` 한도 내에서 최대 안전 컨텍스트를 자동 결정합니다(24 GiB RX 7900 XTX 유휴 기준 텍스트 전용 262K, 비전 포함 약 162K 자동 적용 · 데스크톱 VRAM 점유가 크면 자동 축소 · `MUSE_AUTO_CONTEXT=0`으로 해제). `--concurrency 2` 이상에서는 단일 세션 전용 Rolling KV가 자동으로 꺼지므로 `--context`를 줄여 사용하세요.
+- `muse-inference pull glimmer` 기본값은 텍스트 전용 `native-int4`(262K · 약 21.9 GiB)입니다. 비전이 필요하면 `muse-inference pull glimmer --vision`을 **최초 1회만** 실행해 두면 기본 선택으로 저장되어 이후 `muse-inference serve`부터 자동으로 비전 모드로 뜹니다(다시 텍스트 전용으로 바꿀 때도 `muse-inference pull glimmer`를 한 번만 치면 재다운로드 없이 오프라인으로 바로 전환됩니다).
+- **CPU 비전 오프로드 (`MUSE_VISION_DEVICE=cpu`, 기본값)**: 1.7 GiB `vision/vision.ptn` 인코더를 CPU에서 실행해 **GPU VRAM 추가 사용량 0 MiB**로 **262K 컨텍스트 + FP16 Rolling KV + DFlash2 K15 + 비전**을 24 GiB RX 7900 XTX 한 장에 모두 동시에 올립니다(텍스트 전용 턴 속도 영향 `0 ms`, 이미지 포함 턴 멀티코어 CPU 기준 장당 약 2~6초 · 같은 이미지 후속 턴은 프리픽스 캐시 재사용 · 스레드 수는 `MUSE_VISION_THREADS`, 기본 논리 코어 수의 절반). 이미지 인코딩 속도가 최우선이면 `MUSE_VISION_DEVICE=gpu muse-inference serve`로 GPU 실행(장당 약 0.1~0.6초, VRAM ~2.2 GiB 사용 · 자동 컨텍스트 약 162K)을 선택할 수 있습니다.
+- **실시간 여유 VRAM 기반 최대 컨텍스트 자동 산정**: 단일 세션 ROCm GPU 실행 시(`--context`를 직접 지정하지 않으면) 실제 AMDGPU 여유 VRAM을 읽어 기본 `1,536 MiB` 데스크톱 여유(`MUSE_VRAM_RESERVE_MIB`)를 남기고 `262,144` 한도 내에서 최대 안전 컨텍스트를 자동 결정합니다(24 GiB RX 7900 XTX 유휴 기준 텍스트 전용 및 CPU 비전 262K, GPU 비전 약 162K 자동 적용 · 데스크톱 VRAM 점유가 크면 자동 축소 · `MUSE_AUTO_CONTEXT=0`으로 해제). `--concurrency 2` 이상에서는 단일 세션 전용 Rolling KV가 자동으로 꺼지므로 `--context`를 줄여 사용하세요.
 
 ### 실측 성능 (RX 7900 XTX 24 GiB · 262K 컨텍스트 · ABBA)
 
