@@ -1,0 +1,142 @@
+diff --git a/extension/llm/batching/prefix_cache.h b/extension/llm/batching/prefix_cache.h
+--- a/extension/llm/batching/prefix_cache.h
++++ b/extension/llm/batching/prefix_cache.h
+@@ -474,6 +474,73 @@
+     entries_.clear();
+   }
+ 
++  // Tight upper bound on distinct KV rows pinned across cached snapshots.
++  std::size_t estimated_unique_tokens() const {
++    std::size_t total = 0;
++    for (auto it = entries_.begin(); it != entries_.end(); ++it) {
++      std::size_t shared = 0;
++      for (auto prev = entries_.begin(); prev != it; ++prev) {
++        shared = std::max(shared, common_prefix(prev->tokens, it->tokens));
++      }
++      total += it->tokens.size() - shared;
++    }
++    return total;
++  }
++
++  // Evict LRU cached entries until pinned cells + active request demand fit
++  // within `budget` (e.g. single-session physical KV pool capacity).
++  // Preserves `matched_id` first; only evicts it last if its diverged tail
++  // still overflows `budget` (the active cloned session already owns
++  // [0..matched_tokens)).
++  std::size_t evict_for_budget(
++      std::size_t budget,
++      std::size_t matched_tokens,
++      std::size_t uncached_needed,
++      std::optional<std::uint64_t> matched_id = std::nullopt) {
++    if (entries_.empty() || budget == 0) {
++      return 0;
++    }
++    std::size_t evicted = 0;
++    const auto current_total = [&]() -> std::size_t {
++      bool matched_present = false;
++      if (matched_id) {
++        for (const auto& entry : entries_) {
++          if (entry.id == *matched_id) {
++            matched_present = true;
++            break;
++          }
++        }
++      }
++      const std::size_t active_only = matched_present ? 0 : matched_tokens;
++      return estimated_unique_tokens() + active_only + uncached_needed;
++    };
++    while (!entries_.empty() && current_total() > budget) {
++      auto victim = entries_.end();
++      for (auto it = entries_.end(); it != entries_.begin();) {
++        --it;
++        if (!matched_id || it->id != *matched_id) {
++          victim = it;
++          break;
++        }
++      }
++      if (victim == entries_.end()) {
++        break;
++      }
++      entries_.erase(victim);
++      ++evicted;
++    }
++    if (matched_id && !entries_.empty() && current_total() > budget) {
++      for (auto it = entries_.begin(); it != entries_.end(); ++it) {
++        if (it->id == *matched_id && it->tokens.size() > matched_tokens) {
++          entries_.erase(it);
++          ++evicted;
++          break;
++        }
++      }
++    }
++    return evicted;
++  }
++
+   std::size_t size() const {
+     return entries_.size();
+   }
+diff --git a/extension/llm/serving/serving_runtime.cpp b/extension/llm/serving/serving_runtime.cpp
+--- a/extension/llm/serving/serving_runtime.cpp
++++ b/extension/llm/serving/serving_runtime.cpp
+@@ -1387,6 +1387,42 @@
+     }
+     if (prefix) {
+       prefix_cache_.touch(prefix->match);
++    }
++    if (config_.max_sessions == 1 && config_.max_context_length > 0 &&
++        prefix_cache_.size() > 0 && request->text && request->text->prompt) {
++      const std::size_t prompt_len = request->text->prompt->size();
++      const std::size_t start_pos =
++          static_cast<std::size_t>(session.position());
++      const std::size_t uncached =
++          prompt_len > start_pos ? prompt_len - start_pos : 0;
++      const std::size_t room_for_gen =
++          config_.max_context_length > prompt_len
++              ? config_.max_context_length - prompt_len
++              : 0;
++      const std::size_t req_gen = request->request.config.max_new_tokens > 0
++          ? static_cast<std::size_t>(request->request.config.max_new_tokens)
++          : room_for_gen;
++      const std::size_t gen_reserve =
++          std::min({req_gen, room_for_gen, std::size_t{4096}});
++      const auto matched_id = prefix
++          ? std::optional<std::uint64_t>(prefix->match.cache_entry_id)
++          : std::nullopt;
++      const std::size_t evicted = prefix_cache_.evict_for_budget(
++          config_.max_context_length,
++          start_pos,
++          uncached + gen_reserve + 32,
++          matched_id);
++      if (evicted > 0) {
++        ET_LOG(
++            Info,
++            "ServingRuntime: evicted %zu prefix cache entr%s before prefill "
++            "(prompt=%zu, reused=%zu, budget=%zu)",
++            evicted,
++            evicted == 1 ? "y" : "ies",
++            prompt_len,
++            start_pos,
++            config_.max_context_length);
++      }
+     }
+     if (request->text) {
+       request->text->start_position =
+@@ -1575,6 +1611,18 @@
+       }
+     }
+     retired.reset();
++    if (request->completion.error &&
++        request->completion.error->code == ErrorCode::DeviceMemoryExhausted &&
++        prefix_cache_.size() > 0) {
++      const std::size_t cleared = prefix_cache_.size();
++      prefix_cache_.clear();
++      ET_LOG(
++          Info,
++          "ServingRuntime: cleared %zu prefix cache entr%s after "
++          "device_memory_exhausted",
++          cleared,
++          cleared == 1 ? "y" : "ies");
++    }
+     {
+       std::lock_guard<std::mutex> lock(request->mutex);
+       // The session claim is released and completion/error are now fixed.
