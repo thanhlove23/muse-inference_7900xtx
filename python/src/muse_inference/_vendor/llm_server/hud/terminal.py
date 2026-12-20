@@ -175,9 +175,16 @@ def render(
     now = time.monotonic()
     uptime = max(0, now - metrics.started)
     totals = metrics.totals
-    reported_time = uptime if totals.reported else 0
-    decode = totals.output_tokens / reported_time if reported_time else None
-    prefill = totals.prefilled_tokens / reported_time if reported_time else None
+    decode = (
+        totals.timed_decode_tokens * 1000 / totals.decode_ms
+        if totals.decode_ms
+        else None
+    )
+    prefill = (
+        totals.timed_prefill_tokens * 1000 / totals.prefill_ms
+        if totals.prefill_ms
+        else None
+    )
     rows = list(metrics.turns.values())
     active = {row.session_id for row in rows if row.ended is None}
     named = set(metrics.sessions) - {None}
@@ -196,7 +203,7 @@ def render(
         f"{'Prefill/s':>9} {'Decode/s':>8} {'TTFT':>7} {'Elapsed':>7} {'Cache':>6}",
     ]
     footer = [
-        "Rates/counts update at turn end; averages include idle time.",
+        "Rates/counts update at turn end; averages exclude idle time.",
         "Last 3 completed/session + active. TTFT = first text. -- = unavailable. Ctrl+C.",
     ]
     errors = [row for row in rows if row.error is not None]

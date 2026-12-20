@@ -414,4 +414,31 @@ def test_native_vision_multi_image_limit():
         _normalize_image_request(make_req(9), max_image_bytes=20 * 1024 * 1024, max_images=8)
 
 
+def test_hud_average_excludes_idle_time():
+    from types import SimpleNamespace
+    from muse_inference._vendor.llm_server.hud.terminal import render
+
+    metrics = Metrics()
+    metrics.started -= 10_000  # Long idle uptime must not dilute active averages
+    turn = metrics.begin(None)
+    turn.record_stats(
+        SimpleNamespace(
+            terminal_received=True,
+            prompt_tokens=1000,
+            completion_tokens=100,
+            prefilled_prompt_tokens=800,
+            reused_prompt_tokens=200,
+            prefill_ms=800.0,   # 1,000 tok/s
+            decode_ms=1000.0,   # 100 tok/s
+            prefill_tok_s=1000.0,
+            decode_tok_s=100.0,
+        )
+    )
+    metrics.finish(turn)
+    out = render(metrics, "glimmer_1_5", 262144, 1, width=120, height=24)
+    assert "Avg since ready: Decode 100.0 tok/s | Prefill 1,000.0 tok/s | Output 100" in out
+    assert "averages exclude idle time" in out
+
+
+
 
