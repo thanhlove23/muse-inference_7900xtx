@@ -60,11 +60,12 @@ Run muse-inference pull --help or muse-inference serve --help for options.""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Select the model for the next serve. Complete downloads are reused offline.\n"
         "Glimmer 1.5 uses NVFP4 on SM120 and INT4 on SM80 through SM119. On SM121 or newer,\n"
-        "pass --variant cuda-int4-text. ROCm uses native INT4 with vision and DFlash2.\n"
+        "pass --variant cuda-int4-text. ROCm uses native INT4 + DFlash2 (add --vision for multimodal).\n"
         "A running server keeps its current model until restarted.",
         epilog="""Examples:
   muse-inference pull --list
   muse-inference pull glimmer
+  muse-inference pull glimmer --vision
   muse-inference pull 1.0
   muse-inference pull glimmer --variant <folder-name>
   muse-inference pull glimmer --force
@@ -77,6 +78,11 @@ Run muse-inference pull --help or muse-inference serve --help for options.""",
     command.add_argument(
         "--variant",
         help="Checkpoint folder name. Downloads default to the model's preferred variant.",
+    )
+    command.add_argument(
+        "--vision",
+        action="store_true",
+        help="Shorthand to select the vision-enabled variant for this platform (e.g. native-int4-vision).",
     )
     actions = command.add_mutually_exclusive_group()
     actions.add_argument(
@@ -248,10 +254,16 @@ def main(argv: list[str] | None = None) -> int:
         root.print_help()
         return 0
     if args.command == "pull":
+        if args.vision and args.variant is not None:
+            root.error("--vision cannot be used with --variant")
         if args.list and args.variant is not None:
             root.error("--variant cannot be used with --list")
+        if args.list and args.vision:
+            root.error("--vision cannot be used with --list")
         if args.remove and args.variant is not None and args.model_name is None:
             root.error("--variant requires a model name")
+        if args.remove and args.vision and args.model_name is None:
+            root.error("--vision requires a model name")
         if not (args.list or args.remove) and args.model_name is None:
             root.error("a model name is required; use pull --list to see available models")
     script = None
@@ -265,19 +277,20 @@ def main(argv: list[str] | None = None) -> int:
             root.error("Arguments after -- require a Python script target")
     try:
         if args.command == "pull":
-            from .download import list_models, pull, remove_model
+            from .download import list_models, pull, remove_model, resolve_vision_variant
             from .terminal import print_path
 
             if args.list:
                 list_models(args.model_name)
                 return 0
+            variant = resolve_vision_variant(args.model_name) if args.vision else args.variant
             if args.remove:
-                model = remove_model(args.model_name, args.variant)
+                model = remove_model(args.model_name, variant)
                 if model is not None:
                     print(f"Removed artifact: {model.name}")
                     print_path(model)
                 return 0
-            model = pull(args.model_name, args.variant, force=args.force)
+            model = pull(args.model_name, variant, force=args.force)
             print(f"Selected artifact: {model.name}")
             print_path(model)
             print("Run muse-inference serve to start serving.")

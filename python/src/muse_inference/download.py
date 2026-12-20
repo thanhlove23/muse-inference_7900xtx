@@ -648,6 +648,26 @@ def _cached_source(source: ModelSource, snapshot: Path) -> ModelSource | None:
     return source.model_copy(update={"sha256": digests})
 
 
+def resolve_vision_variant(version: str) -> str:
+    """Resolve `--vision` shorthand to the platform's vision-enabled variant (e.g. `native-int4-vision`)."""
+    catalog = load_catalog()
+    canonical = catalog.resolve(version)
+    model = catalog.models[canonical]
+    target = f"{platform.system().lower()}-{platform.machine().lower()}"
+    engines = served_engines()
+    default, _ = _variant_for_device(model, target, engines)
+    if default is not None:
+        candidate = default if default.endswith("-vision") else f"{default}-vision"
+        source = model.variants.get(candidate, {}).get(target)
+        if source is not None and source.runs_on() in engines:
+            return candidate
+    for name, platforms in model.variants.items():
+        source = platforms.get(target)
+        if source is not None and source.runs_on() in engines and (source.vision or name.endswith("-vision")):
+            return name
+    raise ValueError(f"Model {canonical} has no vision variant for {target}.")
+
+
 def pull(version: str, variant: str | None = None, force: bool = False) -> Path:
     source = _model_source(version, variant)
     if not force and source.files is not None:
