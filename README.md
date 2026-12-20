@@ -10,7 +10,7 @@ Independent Linux x86-64 / ROCm 10.x fork of [Meta's `muse-inference`](https://g
 
 ### Highlights
 - **Zero-wrapper serving**: run `muse-inference serve` directly — no shell scripts or environment variables needed.
-- **262K context on 24 GiB VRAM**: single-session serving defaults to **262,144 context**, **FP16 Rolling KV** (local attention sliding-window crop + **GPU Mask v2**), **DFlash2 K15** (15 draft tokens / 16-row verification), and **2 prefix cache snapshots** (~21.9–22.2 GiB VRAM).
+- **262K context on 24 GiB VRAM**: single-session serving defaults to **262,144 context**, **FP16 Rolling KV** (local attention sliding-window crop + **GPU Mask v2**), **DFlash2 K15** (15 draft tokens / 16-row verification), **automatic lossless F32→BF16 DFlash2 compaction** (saves ~409 MiB VRAM on first `serve`, cached without modifying the HF snapshot), and **2 prefix cache snapshots** (~21.9–22.2 GiB VRAM).
 - **Custom RDNA3 (`gfx1100`) HIP kernels (`v3`, default ON)**:
   - **Prefill (`1b`)**: `W4A8-K256` WMMA kernel (+34.1% at 8K prefill on chunk 510; 99.60% top-1 agreement vs W4A16, KLD `0.00154 nat`).
   - **Decode (`W4A16`, M=5–16)**: coalesced `wmma_v2_pipe`, `wmma_v3_coal_n64`, and `wmma_v3_coal_n128` for Q4_K DFlash2 verification (−9.1–9.8% ms/verify, +17% end-to-end tok/s, 33–50× lower FP64 error than quantized baseline).
@@ -50,6 +50,7 @@ muse-inference serve
 | `MUSE_PREFILL_MODE` | `1b` (`W4A8-K256`) | `0` / `base` (baseline), `1a` (hipBLASLt) |
 | `MUSE_DECODE_W4A16` | `1` (full `v3`) | `0` (off), `2` (hybrid) |
 | `MUSE_LOCAL_ROLLING_KV` | `1` (`concurrency=1`) | `0` (off; single-session only) |
+| `MUSE_COMPACT_DFLASH_BF16` | `1` (auto lossless BF16) | `0` (use raw F32 `dflash2.ptn`) |
 | `MUSE_LOG_TURNS` | `1` | `0` (disable `[Muse]` turn logs) |
 
 ---
@@ -58,7 +59,7 @@ muse-inference serve
 
 ### 주요 특징
 - **래퍼 없는 직접 실행**: 별도 셸 스크립트나 환경변수 설정 없이 `muse-inference serve` 한 줄로 모든 RDNA3 최적화가 기본 적용됩니다.
-- **24 GiB VRAM에서 262K 컨텍스트 + FP16 KV**: 단일 세션 기본값으로 **262,144 컨텍스트**, **FP16 Rolling KV** (로컬 어텐션 슬라이딩 윈도우 크롭 + **GPU Mask v2**), **DFlash2 K15** (드래프트 15토큰 / 16행 검증), **프리픽스 캐시 2슬롯**을 사용합니다 (RX 7900 XTX 기준 약 21.9~22.2 GiB).
+- **24 GiB VRAM에서 262K 컨텍스트 + FP16 KV**: 단일 세션 기본값으로 **262,144 컨텍스트**, **FP16 Rolling KV** (로컬 어텐션 슬라이딩 윈도우 크롭 + **GPU Mask v2**), **DFlash2 K15** (드래프트 15토큰 / 16행 검증), **DFlash2 F32→BF16 무손실 자동 압축** (첫 `serve` 시 1회 변환·캐시하여 VRAM ~409 MiB 절감, 원본 HF 캐시 미변경), **프리픽스 캐시 2슬롯**을 사용합니다 (RX 7900 XTX 기준 약 21.9~22.2 GiB).
 - **RDNA3 (`gfx1100`) 전용 HIP 커널 (`v3`, 기본 ON)**:
   - **프리필 (`1b`)**: `W4A8-K256` WMMA 커널 적용 (chunk 510 기준 8K 프리필 **+34.1%**, W4A16 대비 top-1 일치율 99.60%, KLD `0.00154 nat`).
   - **디코드 (`W4A16`, M=5~16)**: DFlash2 검증용 Q4_K 코얼레스드 WMMA 커널(`wmma_v2_pipe`, `wmma_v3_coal_n64`, `wmma_v3_coal_n128`) 적용 (`ms/verify` **−9.1~−9.8%**, 실체감 디코드 **+17%**, FP64 대비 오차 33~50× 감소).
@@ -114,10 +115,9 @@ python scripts/build_fork_wheel.py --native "$NATIVE" --notices "$NOTICES" \
   --worker build/native/examples/models/muse-glimmer-batching/muse_glimmer_batching_worker
 ```
 
-Optional lossless BF16 draft conversion (12 eligible F32 tensors verified byte-for-byte):
+Manual lossless BF16 draft conversion (also runs automatically on `muse-inference serve`, pure Python stdlib — no `flatc`/`numpy` required):
 ```bash
-python scripts/convert_draft_bf16.py dflash2.ptn draft-bf16.ptn \
-  --schema "$ET/backends/native/serialization/native_graph.fbs"
+python scripts/convert_draft_bf16.py dflash2.ptn draft-bf16.ptn
 ```
 
 ## License

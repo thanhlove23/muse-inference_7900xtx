@@ -101,3 +101,178 @@ def test_turn_logs(monkeypatch, capsys):
     metrics = RequestMetrics(Metrics(), True)
     metrics.finish(metrics.begin(None))
     assert capsys.readouterr().err == ""
+
+
+def _build_synthetic_ptg(constants: list[tuple[str, int]]) -> bytes:
+    """Build a minimal valid FlatBuffers `Program` with `methods[0].constants` (forward uoffsets)."""
+    import struct
+
+    buf = bytearray(b"\x00\x00\x00\x00")  # root offset placeholder
+
+    def align4():
+        while len(buf) % 4:
+            buf.append(0)
+
+    def add_vtable(table_size: int, field_offsets: list[int]) -> int:
+        align4()
+        pos = len(buf)
+        buf.extend(struct.pack("<HH", 4 + 2 * len(field_offsets), table_size))
+        for off in field_offsets:
+            buf.extend(struct.pack("<H", off))
+        return pos
+
+    def add_string(text: str) -> int:
+        align4()
+        pos = len(buf)
+        raw = text.encode("utf-8")
+        buf.extend(struct.pack("<I", len(raw)))
+        buf.extend(raw)
+        buf.append(0)
+        return pos
+
+    # Vtables live before tables (signed soffset_t = table_pos - vtable_pos > 0)
+    prog_vt = add_vtable(8, [0, 4])       # slot 6 (methods) -> +4
+    method_vt = add_vtable(8, [0, 0, 4])  # slot 8 (constants) -> +4
+    ref_vt = add_vtable(12, [0, 4, 8])    # slot 6 (data_key) -> +4, slot 8 (meta) -> +8
+    meta_vt = add_vtable(8, [4])          # slot 4 (dtype) -> +4
+
+    # Program table -> Methods vector -> Method table -> Constants vector -> Refs -> Strings & Metas
+    align4()
+    prog_pos = len(buf)
+    struct.pack_into("<I", buf, 0, prog_pos)
+    buf.extend(struct.pack("<iI", prog_pos - prog_vt, 0))
+
+    align4()
+    mvec_pos = len(buf)
+    struct.pack_into("<I", buf, prog_pos + 4, mvec_pos - (prog_pos + 4))
+    buf.extend(struct.pack("<II", 1, 0))
+
+    align4()
+    method_pos = len(buf)
+    struct.pack_into("<I", buf, mvec_pos + 4, method_pos - (mvec_pos + 4))
+    buf.extend(struct.pack("<iI", method_pos - method_vt, 0))
+
+    align4()
+    cvec_pos = len(buf)
+    struct.pack_into("<I", buf, method_pos + 4, cvec_pos - (method_pos + 4))
+    buf.extend(struct.pack("<I", len(constants)))
+    buf.extend(b"\x00" * (4 * len(constants)))
+
+    for i, (key, dtype) in enumerate(constants):
+        align4()
+        ref_pos = len(buf)
+        elem_pos = cvec_pos + 4 + i * 4
+        struct.pack_into("<I", buf, elem_pos, ref_pos - elem_pos)
+        buf.extend(struct.pack("<iII", ref_pos - ref_vt, 0, 0))
+
+        key_pos = add_string(key)
+        struct.pack_into("<I", buf, ref_pos + 4, key_pos - (ref_pos + 4))
+
+        align4()
+        meta_pos = len(buf)
+        struct.pack_into("<I", buf, ref_pos + 8, meta_pos - (ref_pos + 8))
+        buf.extend(struct.pack("<iB3x", meta_pos - meta_vt, dtype))
+
+    return bytes(buf)
+
+
+def _write_synthetic_ptn(path: Path, tensors: dict[str, tuple[str, bytes]], ptg_dtypes: dict[str, int]) -> None:
+    import json
+    import struct
+    import zipfile
+
+    ptg = _build_synthetic_ptg([(k, ptg_dtypes[k]) for k in tensors])
+    head = {}
+    payload = bytearray()
+    for k, (dtype, raw) in tensors.items():
+        start = len(payload)
+        payload.extend(raw)
+        head[k] = {"dtype": dtype, "shape": [len(raw) // (4 if dtype == "F32" else 2)], "data_offsets": [start, len(payload)]}
+    h = json.dumps(head, separators=(",", ":")).encode()
+    h += b" " * (-(len(h) + 8) % 64)
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("program.ptg", ptg)
+        z.writestr("program.safetensors", struct.pack("<Q", len(h)) + h + bytes(payload))
+
+
+def test_dflash_bf16_compaction_and_cache(tmp_path, monkeypatch, capsys):
+    import json
+    import struct
+    import zipfile
+    from muse_inference.dflash_bf16 import (
+        SCALAR_TYPE_BFLOAT16,
+        SCALAR_TYPE_FLOAT,
+        compact_draft_bf16,
+        maybe_compact_dflash_bf16,
+    )
+
+    # Lossless F32 values (low 16 bits == 0) for target weights, plus a non-target F32 weight
+    target_f32 = b"".join(struct.pack("<HH", 0, 0x3F80 + i) for i in range(512))
+    other_f32 = struct.pack("<ff", 1.234567, -0.987654)
+    src = tmp_path / "dflash2.ptn"
+    _write_synthetic_ptn(
+        src,
+        {
+            "draft_forward/draft.layers.0.attention_conv.kernel_projection.weight": ("F32", target_f32),
+            "draft_forward/draft.candidate_selector.predecessor_codebook.weight": ("F32", target_f32),
+            "draft_forward/draft.hidden_norm.weight": ("F32", other_f32),
+        },
+        {
+            "draft_forward/draft.layers.0.attention_conv.kernel_projection.weight": SCALAR_TYPE_FLOAT,
+            "draft_forward/draft.candidate_selector.predecessor_codebook.weight": SCALAR_TYPE_FLOAT,
+            "draft_forward/draft.hidden_norm.weight": SCALAR_TYPE_FLOAT,
+        },
+    )
+    out = tmp_path / "out.ptn"
+    count, saved = compact_draft_bf16(src, out)
+    assert count == 2 and saved > 0
+
+    # Verify byte-exact roundtrip back to F32 and 64-byte alignment
+    with zipfile.ZipFile(out) as z:
+        raw_st = z.read("program.safetensors")
+        hlen = int.from_bytes(raw_st[:8], "little")
+        hdr = json.loads(raw_st[8 : 8 + hlen])
+        body = raw_st[8 + hlen :]
+        assert hdr["draft_forward/draft.hidden_norm.weight"]["dtype"] == "F32"
+        for k in (
+            "draft_forward/draft.layers.0.attention_conv.kernel_projection.weight",
+            "draft_forward/draft.candidate_selector.predecessor_codebook.weight",
+        ):
+            assert hdr[k]["dtype"] == "BF16"
+            a, b = hdr[k]["data_offsets"]
+            bf16 = body[a:b]
+            expanded = b"".join(b"\x00\x00" + bf16[i : i + 2] for i in range(0, len(bf16), 2))
+            assert expanded == target_f32
+
+    # Non-lossless F32 must fail loudly
+    lossy = tmp_path / "lossy.ptn"
+    _write_synthetic_ptn(
+        lossy,
+        {"draft_forward/draft.layers.0.attention_conv.kernel_projection.weight": ("F32", struct.pack("<f", 1.234567))},
+        {"draft_forward/draft.layers.0.attention_conv.kernel_projection.weight": SCALAR_TYPE_FLOAT},
+    )
+    with pytest.raises(ValueError, match="losslessly in BF16"):
+        compact_draft_bf16(lossy, tmp_path / "lossy_out.ptn")
+
+    # Auto-cache helper: compacts once, reuses cache on 2nd call, skips already-BF16 and env=0
+    monkeypatch.setenv("MUSE_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("MUSE_COMPACT_DFLASH_BF16", raising=False)
+    first = maybe_compact_dflash_bf16(src)
+    assert first != src and first.is_file()
+    assert "Compacted DFlash2 draft (2 F32->BF16" in capsys.readouterr().err
+    second = maybe_compact_dflash_bf16(src)
+    assert second == first and capsys.readouterr().err == ""
+    assert maybe_compact_dflash_bf16(first) == first  # already BF16 -> instant no-op
+    monkeypatch.setenv("MUSE_COMPACT_DFLASH_BF16", "0")
+    assert maybe_compact_dflash_bf16(src) == src
+
+    # Verify already-BF16 synthetic package is untouched
+    bf16_pkg = tmp_path / "already_bf16.ptn"
+    _write_synthetic_ptn(
+        bf16_pkg,
+        {"draft_forward/draft.layers.0.attention_conv.kernel_projection.weight": ("BF16", b"\x80\x3f" * 512)},
+        {"draft_forward/draft.layers.0.attention_conv.kernel_projection.weight": SCALAR_TYPE_BFLOAT16},
+    )
+    monkeypatch.delenv("MUSE_COMPACT_DFLASH_BF16", raising=False)
+    assert maybe_compact_dflash_bf16(bf16_pkg) == bf16_pkg
+

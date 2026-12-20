@@ -21,6 +21,7 @@ from typing import NamedTuple
 from ._pte import has_vision_encoder
 from .catalog import DFLASH_DRAFTS
 from .config import Settings
+from .dflash_bf16 import maybe_compact_dflash_bf16
 from .resources import installed_backend, installed_rocm_version, native_dir, resource_path
 
 
@@ -187,6 +188,8 @@ def native_dflash_options(model: Path, settings: Settings, device: str) -> list[
     if reason is not None:
         print(f"{reason}; serving without it.", file=sys.stderr)
         return []
+    if device == "gpu" and platform.system() == "Linux" and installed_backend() == "rocm":
+        draft = maybe_compact_dflash_bf16(draft)
     options = ["--dflash", "--dflash-n-draft", str(settings.dflash_n_draft), "--dflash-draft", str(draft)]
     if device == "cpu":
         options.append("--dflash-on-cpu")
