@@ -276,3 +276,85 @@ def test_dflash_bf16_compaction_and_cache(tmp_path, monkeypatch, capsys):
     monkeypatch.delenv("MUSE_COMPACT_DFLASH_BF16", raising=False)
     assert maybe_compact_dflash_bf16(bf16_pkg) == bf16_pkg
 
+
+def test_vram_auto_context_sizing(tmp_path, monkeypatch, capsys):
+    from muse_inference.vram_budget import (
+        MIB,
+        amd_free_vram_bytes,
+        auto_fit_context,
+        estimate_max_context,
+        reset_explicit_context,
+        set_explicit_context,
+    )
+
+    model_b = 14955 * MIB
+    draft_b = 1794 * MIB
+    vision_b = 1721 * MIB
+
+    # 24 GiB RX 7900 XTX with ~350 MiB desktop used -> 24,210 MiB free
+    free_24g_idle = 24210 * MIB
+    # Text-only fits full 262,144 cleanly with 1,536 MiB reserve
+    assert estimate_max_context(
+        262144, free_vram_bytes=free_24g_idle, model_bytes=model_b, draft_bytes=draft_b,
+        vision_bytes=0, kv_storage="fp16", prefill_mode="1b",
+    ) == 262144
+    # Vision on 24 GiB idle auto-fits well above 131K (~165K, 256-aligned)
+    v_ctx = estimate_max_context(
+        262144, free_vram_bytes=free_24g_idle, model_bytes=model_b, draft_bytes=draft_b,
+        vision_bytes=vision_b, kv_storage="fp16", prefill_mode="1b",
+    )
+    assert 155000 <= v_ctx <= 175000 and v_ctx % 256 == 0
+    # Vision on 32 GiB card reaches full 262,144 automatically
+    assert estimate_max_context(
+        262144, free_vram_bytes=32000 * MIB, model_bytes=model_b, draft_bytes=draft_b,
+        vision_bytes=vision_b, kv_storage="fp16", prefill_mode="1b",
+    ) == 262144
+    # Text-only on busy desktop (2.5 GiB already used -> 22,060 MiB free) auto-clamps safely
+    busy_ctx = estimate_max_context(
+        262144, free_vram_bytes=22060 * MIB, model_bytes=model_b, draft_bytes=draft_b,
+        vision_bytes=0, kv_storage="fp16", prefill_mode="1b",
+    )
+    assert 150000 <= busy_ctx < 262144 and busy_ctx % 256 == 0
+    # 1a prefill accounts for extra workspace VRAM
+    ctx_1a = estimate_max_context(
+        262144, free_vram_bytes=free_24g_idle, model_bytes=model_b, draft_bytes=draft_b,
+        vision_bytes=vision_b, kv_storage="fp16", prefill_mode="1a",
+    )
+    assert ctx_1a < v_ctx
+
+    # Mock sysfs DRM directory: small AMD iGPU (512 MiB) + 24 GiB discrete GPU
+    drm = tmp_path / "drm"
+    for name, vendor, total, used in [
+        ("card0", "0x1002", 512 * MIB, 100 * MIB),
+        ("card1", "0x1002", 24560 * MIB, 350 * MIB),
+    ]:
+        dev = drm / name / "device"
+        dev.mkdir(parents=True)
+        (dev / "vendor").write_text(vendor + "\n")
+        (dev / "mem_info_vram_total").write_text(f"{total}\n")
+        (dev / "mem_info_vram_used").write_text(f"{used}\n")
+    assert amd_free_vram_bytes(drm) == (24210 * MIB, 24560 * MIB)
+
+    # Sparse real-sized files for auto_fit_context integration check
+    m = tmp_path / "model.ptn"
+    d = tmp_path / "draft.ptn"
+    v = tmp_path / "vision.ptn"
+    for p, sz in [(m, model_b), (d, draft_b), (v, vision_b)]:
+        with p.open("wb") as f:
+            f.truncate(sz)
+    monkeypatch.delenv("MUSE_AUTO_CONTEXT", raising=False)
+    monkeypatch.delenv("MUSE_VRAM_RESERVE_MIB", raising=False)
+    fitted = auto_fit_context(m, requested=262144, draft=d, vision=v, kv_storage="fp16", concurrency=1, drm_root=drm)
+    assert fitted == v_ctx
+    assert f"Auto-context: {v_ctx}" in capsys.readouterr().err
+
+    # Explicit --context and MUSE_AUTO_CONTEXT=0 both bypass auto-clamping
+    tok = set_explicit_context(True)
+    try:
+        assert auto_fit_context(m, requested=262144, draft=d, vision=v, kv_storage="fp16", concurrency=1, drm_root=drm) == 262144
+    finally:
+        reset_explicit_context(tok)
+    monkeypatch.setenv("MUSE_AUTO_CONTEXT", "0")
+    assert auto_fit_context(m, requested=262144, draft=d, vision=v, kv_storage="fp16", concurrency=1, drm_root=drm) == 262144
+
+

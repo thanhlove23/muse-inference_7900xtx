@@ -347,18 +347,24 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
             flush=True,
         )
-        if script is not None:
-            return launch_script(model, settings, script, script_args)
-        if target == "open-webui":
-            from .webui import launch_open_webui
+        from .vram_budget import reset_explicit_context, set_explicit_context
 
-            return launch_open_webui(model, settings)
-        if target:
-            from .launch import launch_agent
+        explicit_token = set_explicit_context(args.context is not None)
+        try:
+            if script is not None:
+                return launch_script(model, settings, script, script_args)
+            if target == "open-webui":
+                from .webui import launch_open_webui
 
-            return launch_agent(model, settings, target)
-        serve(model, settings)
-        return 0
+                return launch_open_webui(model, settings)
+            if target:
+                from .launch import launch_agent
+
+                return launch_agent(model, settings, target)
+            serve(model, settings)
+            return 0
+        finally:
+            reset_explicit_context(explicit_token)
     except KeyboardInterrupt:
         return 130
     except (ValueError, OSError, ImportError) as error:

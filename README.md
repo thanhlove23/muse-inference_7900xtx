@@ -28,8 +28,8 @@ muse-inference serve
 ```
 
 - Default endpoint: `http://127.0.0.1:8000/v1` (change with `--port 8080`, local model with `--model /path/to/model.ptn`, custom draft with `--dflash-draft /path/to/dflash2.ptn`, target-only with `--no-dflash`).
-- `muse-inference pull glimmer` defaults to text-only `native-int4` (262K context, ~21.9 GiB VRAM) so 24 GiB cards do not eagerly load the 1.7 GiB GPU vision encoder. For multimodal use, run `muse-inference pull glimmer --variant native-int4-vision` (defaults to 131K context to fit within 24 GiB).
-- On desktop sessions sharing the same GPU, pass `--context 131072` (~20.2 GiB VRAM) if you want ~4 GiB free headroom. With `--concurrency 2+`, single-owner rolling KV defaults off — lower `--context` accordingly.
+- `muse-inference pull glimmer` defaults to text-only `native-int4` (262K context, ~21.9 GiB VRAM) so 24 GiB cards do not eagerly load the 1.7 GiB GPU vision encoder. For multimodal use, run `muse-inference pull glimmer --variant native-int4-vision`.
+- **Automatic VRAM-aware max context**: on single-session ROCm GPU runs (unless `--context` is explicitly passed), `muse-inference serve` reads live AMDGPU free VRAM, keeps a `1,536 MiB` desktop/compositor reserve (`MUSE_VRAM_RESERVE_MIB`), and automatically sizes context up to `262,144` (e.g. full `262K` text-only or `~162K` with vision on an idle 24 GiB RX 7900 XTX, scaling automatically if desktop apps use VRAM or on larger GPUs). With `--concurrency 2+`, single-owner rolling KV defaults off — lower `--context` accordingly.
 
 ### Measured Performance (RX 7900 XTX 24 GiB, 262K Context, ABBA)
 
@@ -75,6 +75,8 @@ MUSE_PREFILL_MODE=1a muse-inference serve
 | `MUSE_PREFILL_MODE` | `1b` (`W4A8-K256`) | `0` / `base` (baseline), `1a` (`hipBLASLt` W4A16, ~+815 MiB VRAM) |
 | `MUSE_DECODE_W4A16` | `1` (full `v3`) | `0` (off), `2` (hybrid) |
 | `MUSE_LOCAL_ROLLING_KV` | `1` (`concurrency=1`) | `0` (off; single-session only) |
+| `MUSE_AUTO_CONTEXT` | `1` (auto-fit to free VRAM) | `0` (disable; `--context` always overrides) |
+| `MUSE_VRAM_RESERVE_MIB` | `1536` (1.5 GiB headroom) | integer MiB reserved for display/desktop |
 | `MUSE_COMPACT_DFLASH_BF16` | `1` (auto lossless BF16) | `0` (use raw F32 `dflash2.ptn`) |
 | `MUSE_LOG_TURNS` | `1` | `0` (disable `[Muse]` turn logs) |
 
@@ -102,8 +104,8 @@ muse-inference serve
 ```
 
 - 기본 주소는 `http://127.0.0.1:8000/v1`입니다. 포트 변경은 `--port 8080`, 로컬 모델 경로는 `--model /path/to/model.ptn`, 별도 드래프트 지정은 `--dflash-draft /path/to/dflash2.ptn`, 드래프트 해제는 `--no-dflash`를 사용하세요.
-- `muse-inference pull glimmer` 기본값은 텍스트 전용 `native-int4`(262K · 약 21.9 GiB)로, 24 GiB 카드에서 1.7 GiB 비전 인코더가 GPU에 함께 올라가 OOM 나는 것을 방지합니다. 비전이 필요하면 `muse-inference pull glimmer --variant native-int4-vision`을 사용하세요(24 GiB 여유 확보를 위해 기본 131K 컨텍스트 적용).
-- 데스크톱(Wayland/브라우저 등)과 같은 GPU를 공유하며 여유 VRAM을 ~4 GiB 확보하고 싶다면 `--context 131072`(약 20.2 GiB)를 권장합니다. `--concurrency 2` 이상에서는 단일 세션 전용 Rolling KV가 자동으로 꺼지므로 `--context`를 줄여 사용하세요.
+- `muse-inference pull glimmer` 기본값은 텍스트 전용 `native-int4`(262K · 약 21.9 GiB)로, 1.7 GiB 비전 인코더가 불필요하게 올라가는 것을 막습니다. 비전이 필요하면 `muse-inference pull glimmer --variant native-int4-vision`을 사용하세요.
+- **실시간 여유 VRAM 기반 최대 컨텍스트 자동 산정**: 단일 세션 ROCm GPU 실행 시(`--context`를 직접 지정하지 않으면) 실제 AMDGPU 여유 VRAM을 읽어 기본 `1,536 MiB` 데스크톱 여유(`MUSE_VRAM_RESERVE_MIB`)를 남기고 `262,144` 한도 내에서 최대 안전 컨텍스트를 자동 결정합니다(24 GiB RX 7900 XTX 유휴 기준 텍스트 전용 262K, 비전 포함 약 162K 자동 적용 · 데스크톱 VRAM 점유가 크면 자동 축소 · `MUSE_AUTO_CONTEXT=0`으로 해제). `--concurrency 2` 이상에서는 단일 세션 전용 Rolling KV가 자동으로 꺼지므로 `--context`를 줄여 사용하세요.
 
 ### 실측 성능 (RX 7900 XTX 24 GiB · 262K 컨텍스트 · ABBA)
 

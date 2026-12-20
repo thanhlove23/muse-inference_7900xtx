@@ -23,6 +23,7 @@ from .catalog import DFLASH_DRAFTS
 from .config import Settings
 from .dflash_bf16 import maybe_compact_dflash_bf16
 from .resources import installed_backend, installed_rocm_version, native_dir, resource_path
+from .vram_budget import auto_fit_context
 
 
 def supports_images(model: Path) -> bool:
@@ -341,16 +342,35 @@ def server_options(model: Path, settings: Settings) -> list[str]:
         options.extend(["--prefix-checkpoint-prompt-end", "every"])
     options.extend(default_max_tokens_options(settings))
     if native:
-        if (platform.system() == "Linux" and installed_backend() == "rocm"
-                and settings.concurrency == 1 and os.environ.get("MUSE_LOCAL_ROLLING_KV", "1") != "0"):
-            options.extend(["--offgraph-initial-capacity", str(settings.context)])
         # The .ptn holds every weight; a DFlash draft and a vision package are packages of their own.
         device = native_device(settings)
         vision = native_vision_options(settings)
         if vision and settings.dflash and not native_vision_dflash_supported():
             print("DFlash is off: this installation's launcher does not serve images with DFlash.", file=sys.stderr)
             settings = settings.model_copy(update={"dflash": False})
-        return options + native_options(settings, device) + vision + native_dflash_options(model, settings, device)
+        dflash_opts = native_dflash_options(model, settings, device)
+        context = settings.context
+        if platform.system() == "Linux" and installed_backend() == "rocm" and device == "gpu":
+            resolved_draft = (
+                Path(dflash_opts[dflash_opts.index("--dflash-draft") + 1])
+                if "--dflash-draft" in dflash_opts
+                else None
+            )
+            resolved_vision = Path(vision[1]) if len(vision) >= 2 else None
+            context = auto_fit_context(
+                model,
+                requested=context,
+                draft=resolved_draft,
+                vision=resolved_vision,
+                kv_storage=settings.native_kv_storage,
+                concurrency=settings.concurrency,
+            )
+            if context != settings.context:
+                options[options.index("--max-context") + 1] = str(context)
+        if (platform.system() == "Linux" and installed_backend() == "rocm"
+                and settings.concurrency == 1 and os.environ.get("MUSE_LOCAL_ROLLING_KV", "1") != "0"):
+            options.extend(["--offgraph-initial-capacity", str(context)])
+        return options + native_options(settings, device) + vision + dflash_opts
     if settings.dflash_draft:
         # Refused whether DFlash is on or off, so the same flags behave alike on every platform.
         raise ValueError("--dflash-draft is for .ptn models; a .pte carries its own DFlash program.")

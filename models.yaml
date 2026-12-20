@@ -84,7 +84,7 @@ glimmer_1_5:
           dflash_n_draft: 15
           dflash_draft: dflash2.ptn
           native_kv_storage: fp16
-          context: 131072
+          context: 262144
     metal:
       platform: darwin-arm64
       default_variant: metal-int4-text

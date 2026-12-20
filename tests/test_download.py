@@ -2151,14 +2151,14 @@ def test_rocm_glimmer_pulls_1_5_with_vision_and_dflash2(hub, publish_snapshot, r
     assert main(["serve", "--native-kv-storage", "fp16", "--no-dflash"]) == 0
     assert serve.call_args.args[1].native_kv_storage == "fp16" and not serve.call_args.args[1].dflash
 
-    # Opt-in vision variant pulls vision/vision.ptn and defaults to 131K context to fit in 24 GiB VRAM.
+    # Opt-in vision variant pulls vision/vision.ptn with 262K ceiling (auto-fitted to free VRAM at serve time).
     hub.api.model_info.side_effect = None
     assert main(["pull", "glimmer", "--variant", "native-int4-vision"]) == 0
     saved_v = download.default_model()
-    assert saved_v.vision == "vision/vision.ptn" and saved_v.context == 131072
+    assert saved_v.vision == "vision/vision.ptn" and saved_v.context == 262144
     assert main(["serve"]) == 0
     _, v_settings = serve.call_args.args
-    assert v_settings.native_vision_ptn == str(directory / "vision/vision.ptn") and v_settings.context == 131072
+    assert v_settings.native_vision_ptn == str(directory / "vision/vision.ptn") and v_settings.context == 262144
 
 
 @pytest.mark.parametrize("name,damage,error", [
