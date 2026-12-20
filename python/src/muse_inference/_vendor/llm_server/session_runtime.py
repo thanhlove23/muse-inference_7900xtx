@@ -104,8 +104,8 @@ class GenerationOptions:
 
     max_new_tokens: int
     temperature: float = 0.0
-    top_p: float = 1.0
-    top_k: int = 0
+    top_p: float = 0.95
+    top_k: int = 64
     seed: int = 0
     stop: list[str] = field(default_factory=list)
     ignore_eos: bool = False

@@ -808,8 +808,8 @@ class ServingChat:
         return GenerationOptions(
             max_new_tokens=self._max_tokens(req, prompt_tokens),
             temperature=req.temperature if req.temperature is not None else 0.0,
-            top_p=req.top_p if req.top_p is not None else 1.0,
-            top_k=req.top_k if req.top_k is not None else 0,
+            top_p=req.top_p if req.top_p is not None else 0.95,
+            top_k=req.top_k if req.top_k is not None else 64,
             seed=req.seed if req.seed is not None else 0,
             # Worker stop set, chosen per path in create() (see __init__ for the
             # two sets); the server re-applies it in _clean/_collect_until_stop.

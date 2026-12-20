@@ -440,5 +440,37 @@ def test_hud_average_excludes_idle_time():
     assert "averages exclude idle time" in out
 
 
+def test_default_sampling_top_p_top_k():
+    from muse_inference._vendor.llm_server.protocol import ChatCompletionRequest
+    from muse_inference._vendor.llm_server.serving_chat import ServingChat
+    from muse_inference._vendor.llm_server.session_runtime import GenerationOptions
+
+    opts_default = GenerationOptions(max_new_tokens=16)
+    assert (opts_default.top_p, opts_default.top_k) == (0.95, 64)
+
+    srv = ServingChat.__new__(ServingChat)
+    srv._default_max_tokens = 256
+    srv._max_context = 0
+
+    req_omitted = ChatCompletionRequest(
+        model="glimmer_1_5",
+        messages=[{"role": "user", "content": "hi"}],
+        temperature=1.0,
+    )
+    opts = srv._options(req_omitted, [])
+    assert (opts.temperature, opts.top_p, opts.top_k) == (1.0, 0.95, 64)
+
+    req_override = ChatCompletionRequest(
+        model="glimmer_1_5",
+        messages=[{"role": "user", "content": "hi"}],
+        temperature=1.0,
+        top_p=1.0,
+        top_k=0,
+    )
+    opts_ov = srv._options(req_override, [])
+    assert (opts_ov.temperature, opts_ov.top_p, opts_ov.top_k) == (1.0, 1.0, 0)
+
+
+
 
 
