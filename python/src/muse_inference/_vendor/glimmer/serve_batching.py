@@ -572,7 +572,7 @@ def build_app_from_args(args, *, template_factory=ChatTemplate, chat_factory=leg
                     streaming_preflight_timeout=args.streaming_preflight_timeout,
                     api_dialect=args.api_dialect,
                     max_image_bytes=args.max_image_bytes,
-                    max_images=1 if getattr(args, "native_vision_ptn", None) else 8,
+                    max_images=8,
                     allow_video=worker.supports_video,
                     tool_detector_cls=legacy._tool_detector(args.tool_parser),
                     prompt_token_offset=1,

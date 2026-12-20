@@ -383,3 +383,35 @@ def test_vram_auto_context_sizing(tmp_path, monkeypatch, capsys):
     assert auto_fit_context(m, requested=262144, draft=d, vision=v, kv_storage="fp16", concurrency=1, drm_root=drm) == 262144
 
 
+def test_native_vision_multi_image_limit():
+    import base64
+    import inspect
+    from muse_inference._vendor.glimmer.serve import _normalize_image_request
+    from muse_inference._vendor.llm_server.errors import APIError
+    from muse_inference._vendor.llm_server.protocol import ChatCompletionRequest
+
+    # Native vision server wiring must allow 8 images per conversation (same as CUDA/MLX).
+    src = inspect.getsource(serving.build_app_from_args)
+    assert "max_images=8," in src and "max_images=1 if getattr" not in src
+
+    png_1x1 = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc```\x00\x00"
+        b"\x00\x04\x00\x01\xf6\x178U\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    url = "data:image/png;base64," + base64.b64encode(png_1x1).decode("ascii")
+
+    def make_req(n: int) -> ChatCompletionRequest:
+        msgs = [
+            {"role": "user", "content": [{"type": "image_url", "image_url": {"url": url}}, {"type": "text", "text": f"img {i}"}]}
+            for i in range(n)
+        ]
+        return ChatCompletionRequest(model="glimmer_1_5", messages=msgs)
+
+    _, imgs = _normalize_image_request(make_req(8), max_image_bytes=20 * 1024 * 1024, max_images=8)
+    assert len(imgs) == 8
+    with pytest.raises(APIError, match="At most 8 images"):
+        _normalize_image_request(make_req(9), max_image_bytes=20 * 1024 * 1024, max_images=8)
+
+
+
