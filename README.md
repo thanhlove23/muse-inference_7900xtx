@@ -45,16 +45,13 @@ muse-inference serve
 
 ### Prefill Mode Comparison (`0` vs `1a` vs `1b`) — Speed, VRAM & Quality
 
-The fork ships both **`1b` (`W4A8-K256`, default)** and **`1a` (`W4A16` via `hipBLASLt`)** prefill paths. Direct 30B model ABBA measurements on RX 7900 XTX 24 GiB:
+The fork ships both **`1b` (`W4A8-K256`, default)** and **`1a` (`W4A16` via `hipBLASLt`)** prefill paths. Direct 30B model ABBA measurements on RX 7900 XTX 24 GiB (262K context, chunk 510):
 
-| Config | Metric | Baseline (`0`) | `1a` (`hipBLASLt` W4A16) | `1b` (`W4A8-K256`, default) |
-|---|---|---:|---:|---:|
-| 262K · chunk 510 | 8K prefill | 959.6 tok/s | 1,141.8 tok/s (+19.0%) | **1,276.3 tok/s (+33.0%)** |
-| 262K · chunk 510 | Short prompt (~180–200 tok) | 670–751 tok/s | 664–695 tok/s | **887–931 tok/s** |
-| 262K · chunk 510 | Peak VRAM | 22,199 MiB | 23,002 MiB (+803 MiB) | **22,187 MiB (−12 MiB)** |
-| 131K · chunk 2048 | 8K prefill | 1,032.2 tok/s | 1,294.9 tok/s (+25.5%) | **1,408.3 tok/s (+36.4%)** |
-| 131K · chunk 2048 | Short prompt (~180–200 tok) | 646–730 tok/s | 655–681 tok/s | **864–915 tok/s** |
-| 131K · chunk 2048 | Peak VRAM | 21,496 MiB | 22,323 MiB (+827 MiB) | **21,487 MiB (−9 MiB)** |
+| Metric | Baseline (`0`) | `1a` (`hipBLASLt` W4A16) | `1b` (`W4A8-K256`, default) |
+|---|---:|---:|---:|
+| 8K prefill | 959.6 tok/s | 1,141.8 tok/s (+19.0%) | **1,276.3 tok/s (+33.0%)** |
+| Short prompt (~180–200 tok) | 670–751 tok/s | 664–695 tok/s | **887–931 tok/s** |
+| Peak VRAM | 22,199 MiB | 23,002 MiB (+803 MiB) | **22,187 MiB (−12 MiB)** |
 
 **Prefill quality comparison** (249 forced-decoding steps across 4 prompts: `ko 8K`, `code 4.4K`, `en 4.3K`, `long32k 33K`):
 
@@ -113,16 +110,13 @@ muse-inference serve
 
 ### 프리필 모드 비교 (`0` vs `1a` vs `1b`) — 속도 · VRAM · 품질
 
-포크에는 기본값 **`1b` (`W4A8-K256`)** 외에 W4A16 `hipBLASLt` 프리필 경로인 **`1a`** 도 포함되어 있습니다. 실제 30B 모델 RX 7900 XTX 24 GiB ABBA 실측 결과입니다.
+포크에는 기본값 **`1b` (`W4A8-K256`)** 외에 W4A16 `hipBLASLt` 프리필 경로인 **`1a`** 도 포함되어 있습니다. 실제 30B 모델 RX 7900 XTX 24 GiB ABBA 실측 결과입니다 (262K 컨텍스트 · chunk 510):
 
-| 설정 | 항목 | 기준 (`0`) | `1a` (`hipBLASLt` W4A16) | `1b` (`W4A8-K256`, 기본) |
-|---|---|---:|---:|---:|
-| 262K · chunk 510 | 8K 프리필 | 959.6 tok/s | 1,141.8 tok/s (+19.0%) | **1,276.3 tok/s (+33.0%)** |
-| 262K · chunk 510 | 짧은 프롬프트 (~180~200 tok) | 670~751 tok/s | 664~695 tok/s | **887~931 tok/s** |
-| 262K · chunk 510 | VRAM 피크 | 22,199 MiB | 23,002 MiB (+803 MiB) | **22,187 MiB (−12 MiB)** |
-| 131K · chunk 2048 | 8K 프리필 | 1,032.2 tok/s | 1,294.9 tok/s (+25.5%) | **1,408.3 tok/s (+36.4%)** |
-| 131K · chunk 2048 | 짧은 프롬프트 (~180~200 tok) | 646~730 tok/s | 655~681 tok/s | **864~915 tok/s** |
-| 131K · chunk 2048 | VRAM 피크 | 21,496 MiB | 22,323 MiB (+827 MiB) | **21,487 MiB (−9 MiB)** |
+| 항목 | 기준 (`0`) | `1a` (`hipBLASLt` W4A16) | `1b` (`W4A8-K256`, 기본) |
+|---|---:|---:|---:|
+| 8K 프리필 | 959.6 tok/s | 1,141.8 tok/s (+19.0%) | **1,276.3 tok/s (+33.0%)** |
+| 짧은 프롬프트 (~180~200 tok) | 670~751 tok/s | 664~695 tok/s | **887~931 tok/s** |
+| VRAM 피크 | 22,199 MiB | 23,002 MiB (+803 MiB) | **22,187 MiB (−12 MiB)** |
 
 **품질(KLD · Top-1) 비교** (`ko 8K` · `code 4.4K` · `en 4.3K` · `long32k 33K`, 총 249스텝):
 
