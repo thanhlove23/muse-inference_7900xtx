@@ -56,12 +56,13 @@ The fork ships both **`1b` (`W4A8-K256`, default)** and **`1a` (`W4A16` via `hip
 | 131K · chunk 2048 | Short prompt (~180–200 tok) | 646–730 tok/s | 655–681 tok/s | **864–915 tok/s** |
 | 131K · chunk 2048 | Peak VRAM | 21,496 MiB | 22,323 MiB (+827 MiB) | **21,487 MiB (−9 MiB)** |
 
-**Prefill quality comparison** (249 forced-decoding steps across 4 prompts: `ko 8K`, `code 4.4K`, `en 4.3K`, `long32k 33K`, using `1a` W4A16 as reference):
+**Prefill quality comparison** (249 forced-decoding steps across 4 prompts: `ko 8K`, `code 4.4K`, `en 4.3K`, `long32k 33K`):
 
 | Comparison | Top-1 Agreement | Mean KLD | Median KLD |
 |---|---:|---:|---:|
 | `1a` (W4A16) vs `0` (baseline MMQ) | 247 / 249 (99.20%) | `0.00113 nat` | `5.9e-7 nat` |
 | **`1a` (W4A16) vs `1b` (W4A8-K256)** | **248 / 249 (99.60%)** | **`0.00154 nat`** | **`8.6e-7 nat`** |
+| **`0` (baseline MMQ) vs `1b` (W4A8-K256)** | **248 / 249 (99.60%)** | **`0.00212 nat`** | **`9.7e-7 nat`** |
 
 To force the W4A16 `hipBLASLt` prefill path (requires ~+815 MiB extra VRAM at 262K for FP16 dequant buffers/workspace; can be combined with `v3` decode):
 
@@ -123,12 +124,13 @@ muse-inference serve
 | 131K · chunk 2048 | 짧은 프롬프트 (~180~200 tok) | 646~730 tok/s | 655~681 tok/s | **864~915 tok/s** |
 | 131K · chunk 2048 | VRAM 피크 | 21,496 MiB | 22,323 MiB (+827 MiB) | **21,487 MiB (−9 MiB)** |
 
-**품질(KLD · Top-1) 비교** (`ko 8K` · `code 4.4K` · `en 4.3K` · `long32k 33K`, 총 249스텝, `1a` W4A16 기준):
+**품질(KLD · Top-1) 비교** (`ko 8K` · `code 4.4K` · `en 4.3K` · `long32k 33K`, 총 249스텝):
 
 | 비교 | Top-1 일치율 | Mean KLD | Median KLD |
 |---|---:|---:|---:|
 | `1a` (W4A16) vs `0` (기존 MMQ) | 247 / 249 (99.20%) | `0.00113 nat` | `5.9e-7 nat` |
 | **`1a` (W4A16) vs `1b` (W4A8-K256)** | **248 / 249 (99.60%)** | **`0.00154 nat`** | **`8.6e-7 nat`** |
+| **`0` (기존 MMQ) vs `1b` (W4A8-K256)** | **248 / 249 (99.60%)** | **`0.00212 nat`** | **`9.7e-7 nat`** |
 
 `1a` (W4A16 `hipBLASLt`) 프리필 모드로 실행하려면 아래처럼 지정하세요 (262K 기준 FP16 역양자화 버퍼·워크스페이스 때문에 VRAM 약 +815 MiB 추가 사용, `v3` 디코드와 함께 사용 가능):
 
