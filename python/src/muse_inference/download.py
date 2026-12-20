@@ -648,24 +648,36 @@ def _cached_source(source: ModelSource, snapshot: Path) -> ModelSource | None:
     return source.model_copy(update={"sha256": digests})
 
 
-def resolve_vision_variant(version: str) -> str:
-    """Resolve `--vision` shorthand to the platform's vision-enabled variant (e.g. `native-int4-vision`)."""
+def resolve_vision_variant(version: str, *, enabled: bool = True) -> str:
+    """Resolve `--vision` / `--no-vision` shorthand to the matching variant for this platform."""
     catalog = load_catalog()
     canonical = catalog.resolve(version)
     model = catalog.models[canonical]
     target = f"{platform.system().lower()}-{platform.machine().lower()}"
     engines = served_engines()
     default, _ = _variant_for_device(model, target, engines)
+
+    def has_vision(name: str, source: ModelSource) -> bool:
+        return bool(source.vision) or name.endswith("-vision")
+
     if default is not None:
-        candidate = default if default.endswith("-vision") else f"{default}-vision"
-        source = model.variants.get(candidate, {}).get(target)
-        if source is not None and source.runs_on() in engines:
-            return candidate
+        default_source = model.variants.get(default, {}).get(target)
+        if default_source is not None and default_source.runs_on() in engines and has_vision(default, default_source) == enabled:
+            return default
+        candidates = (
+            [f"{default}-vision"] if enabled
+            else ([default.removesuffix("-vision"), f"{default}-text"])
+        )
+        for candidate in candidates:
+            source = model.variants.get(candidate, {}).get(target)
+            if source is not None and source.runs_on() in engines and has_vision(candidate, source) == enabled:
+                return candidate
     for name, platforms in model.variants.items():
         source = platforms.get(target)
-        if source is not None and source.runs_on() in engines and (source.vision or name.endswith("-vision")):
+        if source is not None and source.runs_on() in engines and has_vision(name, source) == enabled:
             return name
-    raise ValueError(f"Model {canonical} has no vision variant for {target}.")
+    mode = "vision" if enabled else "text-only"
+    raise ValueError(f"Model {canonical} has no {mode} variant for {target}.")
 
 
 def pull(version: str, variant: str | None = None, force: bool = False) -> Path:
