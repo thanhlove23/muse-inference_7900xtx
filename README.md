@@ -6,6 +6,12 @@ Independent Linux x86-64 / ROCm 10.x fork of [Meta's `muse-inference`](https://g
 
 ---
 
+## GPU tree mask / GPU 트리 마스크
+
+On ROCm, `muse-inference serve` enables GPU mask generation for speculative trees by default (`MUSE_R7_MASK=1`). Set `MUSE_R7_MASK=0` to use CPU masks while keeping tree verification enabled.
+
+ROCm에서 `muse-inference serve`는 기본적으로 추측 디코딩 트리의 마스크를 GPU에서 생성합니다(`MUSE_R7_MASK=1`). `MUSE_R7_MASK=0`으로 설정하면 트리 검증을 유지하면서 마스크를 CPU에서 생성합니다.
+
 ## r6 — Lossless prefill / 무손실 프리필
 
 In r6, `1b`-equivalent quality retains W4A8-K256 quantization error. Fusion and Flash Attention can change individual bits. Earlier RX 7900 XTX A/B results are shown below. Each gain was measured separately.

@@ -725,6 +725,7 @@ def native_rocm_worker_environment(settings: Settings, base_env: dict[str, str] 
     env.setdefault("MUSE_LOGITS_DIRECT", "1")
     env.setdefault("MUSE_GPU_TOPK", "1")
     env.setdefault("MUSE_SPEC_TREE", "0" if env.get("MUSE_SPEC_REJ") == "1" else "1")
+    env.setdefault("MUSE_R7_MASK", "1")
     env.setdefault("MUSE_SPEC_TREE_MAX_CHILDREN", "4")
     env.setdefault("MUSE_SPEC_TREE_MAX_DEPTH", "15")
     env.setdefault("MUSE_SPEC_TREE_TEMP", "1.5")

@@ -15,7 +15,9 @@ llama = et / "backends/native/third-party/llama.cpp"
 commands = []
 for directory, name in [(et, "executorch"), (llama, "ggml")]:
     files = sorted((patches / name).glob("*.patch"))
-    subprocess.run(["git", "apply", "--check", *files], cwd=directory, check=True)
+    # A single input lets later patches see changes from earlier ones during --check.
+    series = b"".join(file.read_bytes() for file in files)
+    subprocess.run(["git", "apply", "--check", "-"], input=series, cwd=directory, check=True)
     commands.append((directory, files))
 cuda = llama / "ggml/src/ggml-cuda"
 kernels = list((patches / "ggml/muse_kernels").iterdir())

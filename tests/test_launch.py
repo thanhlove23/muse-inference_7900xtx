@@ -295,7 +295,7 @@ def test_script_runs_on_configured_endpoint_and_returns_its_exit_code(run_launch
 def test_script_mode_shows_the_dflash_stats_it_was_asked_for(run_launch, tmp_path, stats):
     script = tmp_path / "measure.py"
     script.write_text("print('done')\n")
-    flags = ["--native-dflash-stats"] if stats else []
+    flags = ["--native-dflash-stats"] if stats else ["--no-native-dflash-stats"]
     with run_launch(target_args=[*flags, script.name]) as (proc, _):
         out, err = proc.communicate(timeout=10)
         assert proc.returncode == 0, err

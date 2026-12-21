@@ -470,6 +470,8 @@ def test_serve_takes_the_dflash_stats_flag(tmp_path, monkeypatch):
     assert main(["serve", "--model", str(model), "--native-dflash-stats"]) == 0
     assert serve.call_args.args[1].native_dflash_stats is True
     assert main(["serve", "--model", str(model)]) == 0
+    assert serve.call_args.args[1].native_dflash_stats is True
+    assert main(["serve", "--model", str(model), "--no-native-dflash-stats"]) == 0
     assert serve.call_args.args[1].native_dflash_stats is False
 
 

@@ -1,0 +1,266 @@
+--- a/backends/native/runtime/engine/ggml/GgmlExecutor.cpp
++++ b/backends/native/runtime/engine/ggml/GgmlExecutor.cpp
+@@ -811,11 +811,65 @@
+     }
+   }
+
+-  void run(const GraphInstance& instance) {
++  // Allocation is known only after activate(). A failed HIP fill is drained
++  // by the library before we overwrite every mask via normal CPU uploads.
++  bool fill_tree_masks(GraphInstance& instance) {
++    const auto& slots = *instance.offgraph;
++    const int used = kv_cache_.cells->used_end();
++    std::vector<muse_mask::TreeTarget> targets;
++    bool supported = true;
++    for (const auto& group : slots.groups) {
++      auto* t = instance.uploads[group.mask].tensor;
++      if (!t->buffer) continue;
++      if (!t->data || t->type != GGML_TYPE_F16 || !ggml_is_contiguous(t) ||
++          t->ne[0] != group.keys || ggml_nelements(t) != slots.queries * group.keys ||
++          ggml_backend_buffer_get_type(t->buffer) != ggml_backend_dev_buffer_type(gpu_device_)) {
++        supported = false;
++        break;
++      }
++      auto& tree = targets.emplace_back();
++      const auto& layer = offgraph_storage_->layers.at(group.layer);
++      tree.target = {t->data, int(group.first_key), int(group.keys), int(layer.window),
++                     layer.ring ? int(layer.k->ne[1]) : 0};
++      int32_t rows[muse_mask::tree_limit];
++      std::memcpy(rows, instance.uploads[group.rows].bytes.data(), slots.tokens * sizeof(int32_t));
++      if (!muse_mask::describe_tree(tree, *msa::active, mask_metadata_.data() + used,
++                                    rows, slots.tokens))
++        throw std::logic_error("tree slot outside mask");
++    }
++    if (supported && targets.empty()) return true;
++    const int rc = supported ? tree_fill_(mask_device_, mask_metadata_.data(), used,
++        slots.queries, targets.data(), int(targets.size())) : -1;
++    if (!rc) {
++      if (!tree_reported_) {
++        std::fprintf(stderr, "[gpu-mask] HIP tree fill completed device=%d groups=%zu\n",
++                     mask_device_, targets.size());
++        tree_reported_ = true;
++      }
++      return true;
++    }
++    std::fprintf(stderr, "[gpu-mask] tree fill rc=%d, reverting to CPU\n", rc);
++    tree_fill_ = nullptr;
++    for (const auto& group : slots.groups) {
++      const auto& layer = offgraph_storage_->layers.at(group.layer);
++      msa::Path rows(slots.tokens);
++      std::memcpy(rows.data(), instance.uploads[group.rows].bytes.data(), slots.tokens * sizeof(int32_t));
++      auto& bytes = instance.uploads[group.mask].bytes;
++      bytes.resize(slots.queries * group.keys * sizeof(uint16_t));
++      msa::mask(*msa::active, mask_metadata_.data(), used, rows, group.first_key, group.keys,
++                layer.window, layer.ring ? layer.k->ne[1] : 0,
++                reinterpret_cast<uint16_t*>(bytes.data()), muse_mask::bias);
++    }
++    return false;
++  }
++
++  void run(GraphInstance& instance) {
+     ggml_backend_sched_t scheduler = state_.scheduler.get();
+     const bool generate = instance.offgraph && offgraph_step_ && offgraph_step_->gpu_mask;
++    const bool tree_generated = instance.offgraph && offgraph_step_ &&
++        offgraph_step_->tree_mask && fill_tree_masks(instance);
+     for (const Upload& upload : instance.uploads) {
+-      if (generate && std::ranges::any_of(instance.offgraph->groups, [&](const auto& g) {
++      if ((generate || tree_generated) && std::ranges::any_of(instance.offgraph->groups, [&](const auto& g) {
+             return &upload == &instance.uploads[g.mask];
+           })) continue;
+       if (upload.tensor->buffer == nullptr) {
+@@ -975,19 +1029,24 @@
+     gpu_device_ = device;
+ #if defined(__linux__)
+     const char* flag = std::getenv("MUSE_EXPERIMENT_GPU_MASK");
+-    if (registry == "ROCm" && flag && std::strcmp(flag, "1") == 0) {
++    const bool linear = flag && std::strcmp(flag, "1") == 0;
++    const bool tree = msa::enabled("MUSE_R7_MASK");
++    if (registry == "ROCm" && (linear || tree)) {
+       // The pinned ROCm backend names devices ROCm<HIP ordinal>.
+       const std::string name = ggml_backend_dev_name(device);
+       for (int i = 0; i < 64; ++i) {
+         if (name != "ROCm" + std::to_string(i)) continue;
+         static void* module = dlopen("libmuse_mask.so", RTLD_NOW | RTLD_LOCAL);
+         if (module) {
+-          mask_fill_ = reinterpret_cast<muse_mask::Fill>(dlsym(module, "muse_mask_fill_v2"));
++          if (tree) tree_fill_ = reinterpret_cast<muse_mask::TreeFill>(
++              dlsym(module, "muse_mask_fill_tree_v1"));
++          if (linear) mask_fill_ = reinterpret_cast<muse_mask::Fill>(dlsym(module, "muse_mask_fill_v2"));
+           mask_device_ = i;
+         }
+         break;
+       }
+-      if (!mask_fill_) std::fprintf(stderr, "[gpu-mask] unavailable, using CPU masks\n");
++      if (tree && !tree_fill_) std::fprintf(stderr, "[gpu-mask] tree ABI unavailable, using CPU masks\n");
++      if (linear && !mask_fill_) std::fprintf(stderr, "[gpu-mask] unavailable, using CPU masks\n");
+     }
+ #endif
+     // A failed setup publishes nothing, so a later compile starts it over.
+@@ -3288,6 +3347,7 @@
+
+   struct OffGraphStep {
+     bool gpu_mask = false;
++    bool tree_mask = false;
+     // Per token, its logical position.
+     std::vector<int32_t> positions;
+     // Cache rows the step reads, which storage must hold.
+@@ -3328,6 +3388,7 @@
+         // Keep physical placement and rewind contiguous. Graph inputs keep RoPE depths.
+         std::iota(step.positions.begin(),step.positions.end(),step.positions.front());
+         kv_cache_.cells->defer_masks();
++        step.tree_mask = tree_fill_ && step.positions.size() <= muse_mask::tree_limit;
+       }
+       step.gpu_mask = !msa::active && mask_fill_ && !kv_cache_.cells->block_queries() &&
+           step.positions.size() > 1 && kv_cache_.cells->defer_masks();
+@@ -3497,7 +3558,7 @@
+       std::memcpy(rows.data(), step->cells.data(), rows.size());
+       if (offgraph_step_->gpu_mask) continue;
+       std::vector<uint8_t>& mask = instance.uploads[group.mask].bytes;
+-      mask.resize(
++      if (!offgraph_step_->tree_mask) mask.resize(
+           static_cast<size_t>(slots.queries * group.keys) *
+           sizeof(ggml_fp16_t));
+       auto* bias = reinterpret_cast<ggml_fp16_t*>(mask.data());
+@@ -3508,6 +3569,7 @@
+           throw std::logic_error("tree mask dimensions");
+         auto& cells=placements[layer.window];
+         cells.assign(step->cells.begin(),step->cells.end());
++        if (offgraph_step_->tree_mask) continue;
+         msa::mask(*f,mask_metadata_.data(),kv_cache_.cells->used_end(),cells,
+                   group.first_key,group.keys,layer.window,layer.ring?layer.k->ne[1]:0,
+                   reinterpret_cast<uint16_t*>(bias),muse_mask::bias);
+@@ -3839,6 +3901,8 @@
+   ggml_backend_t primary_backend_ = nullptr;
+   bool f32_accumulation_ = false;
+   bool f16_kv_caches_ = false;
++  muse_mask::TreeFill tree_fill_ = nullptr;
++  bool tree_reported_ = false;
+   muse_mask::Fill mask_fill_ = nullptr;
+   int mask_device_ = -1;
+   bool mask_reported_ = false;
+--- a/backends/native/runtime/engine/ggml/GpuMask.hip
++++ b/backends/native/runtime/engine/ggml/GpuMask.hip
+@@ -1,3 +1,4 @@
++#include <type_traits>
+ #include <hip/hip_runtime.h>
+ #include <executorch/extension/llm/cache/gpu_mask.h>
+
+@@ -12,6 +13,15 @@
+   }
+ }
+
++static __global__ void generate_tree(const Cell* cells, int used, int queries, TreeTarget tree) {
++  const int j = blockIdx.x * blockDim.x + threadIdx.x;
++  const int i = blockIdx.y;
++  const Target& t = tree.target;
++  if (j < t.keys)
++    static_cast<uint16_t*>(t.data)[size_t(i) * t.keys + j] =
++        tree_bias(cells, used, queries, i, t.first + j, tree);
++}
++
+ // Synchronous boundary like ggml_backend_tensor_set. No dependency on
+ // private ggml stream layout or on pointers retained by HIP graph capture.
+ struct Scratch {
+@@ -31,8 +41,8 @@
+ };
+
+ #define CHECK(call) do { hipError_t e = (call); if (e != hipSuccess) return e; } while (0)
+-static hipError_t fill(int device, const Cell* src, int used, int queries,
+-                       const Target* targets, int count) {
++template<class T> static hipError_t fill(int device, const Cell* src, int used, int queries,
++                       const T* targets, int count) {
+   static thread_local Scratch devices[64];
+   auto& s = devices[device];
+   if (!s.stream) {
+@@ -52,9 +62,14 @@
+   CHECK(hipMemcpyAsync(s.ptr, src, bytes, hipMemcpyHostToDevice, s.stream));
+   hipError_t status = hipSuccess;
+   for (int n = 0; n < count; ++n) {
+-    const Target t = targets[n];
+-    dim3 grid((t.keys + 255u) / 256u, queries < 65535 ? queries : 65535);
+-    generate<<<grid, 256, 0, s.stream>>>(s.ptr, used, queries, t);
++    if constexpr (std::is_same_v<T, TreeTarget>) {
++      dim3 grid((targets[n].target.keys + 255u) / 256u, queries);
++      generate_tree<<<grid, 256, 0, s.stream>>>(s.ptr, used, queries, targets[n]);
++    } else {
++      const Target t = targets[n];
++      dim3 grid((t.keys + 255u) / 256u, queries < 65535 ? queries : 65535);
++      generate<<<grid, 256, 0, s.stream>>>(s.ptr, used, queries, t);
++    }
+     status = hipGetLastError();
+     if (status != hipSuccess) break;
+   }
+@@ -68,6 +83,19 @@
+   int old;
+   CHECK(hipGetDevice(&old));
+   CHECK(hipSetDevice(device));
++  const auto result = fill(device, src, used, queries, targets, count);
++  CHECK(hipSetDevice(old));
++  return result;
++}
++
++extern "C" int muse_mask_fill_tree_v1(int device, const Cell* src, int used, int queries,
++                                 const TreeTarget* targets, int count) {
++  if (device < 0 || device >= 64) return hipErrorInvalidDevice;
++  if (!src || !targets || count <= 0 || used < 0 || queries < 1 || queries > tree_limit)
++    return hipErrorInvalidValue;
++  int old;
++  CHECK(hipGetDevice(&old));
++  CHECK(hipSetDevice(device));
+   const auto result = fill(device, src, used, queries, targets, count);
+   CHECK(hipSetDevice(old));
+   return result;
+--- a/extension/llm/cache/gpu_mask.h
++++ b/extension/llm/cache/gpu_mask.h
+@@ -33,3 +33,51 @@
+       ? 0 : 0xfc00;
+ }
+ } // namespace muse_mask
++
++namespace muse_mask {
++// Separate ABI. Query Cell.pos holds logical RoPE position, never the KV slot.
++constexpr int tree_limit = 32;
++struct TreeTarget {
++  Target target;
++  int low, high;
++  int slots[tree_limit];
++  uint32_t ancestors[tree_limit]; // includes self, filtered by logical window
++};
++using TreeFill = int (*)(int, const Cell*, int, int, const TreeTarget*, int);
++
++#ifdef __HIPCC__
++__host__ __device__
++#endif
++inline uint16_t tree_bias(const Cell* cells, int used, int queries, int row,
++                          int slot, const TreeTarget& tree) {
++  if (slot >= tree.low && slot <= tree.high) {
++    for (int j = queries - 1; j >= 0; --j) {
++      if (tree.slots[j] == slot)
++        return (tree.ancestors[row] & (1u << j)) ? 0 : 0xfc00;
++    }
++  }
++  return bias(cells, used, row, slot, tree.target.window, tree.target.ring_rows);
++}
++} // namespace muse_mask
++
++namespace muse_mask {
++template<class Frame>
++inline bool describe_tree(TreeTarget& tree, const Frame& frame, Cell* queries,
++                          const int32_t* slots, int n) {
++  if (n < 1 || n > tree_limit) return false;
++  tree.low = tree.high = slots[0];
++  for (int i = 0; i < n; ++i) {
++    int slot = slots[i];
++    if (slot < tree.target.first || slot - tree.target.first >= tree.target.keys)
++      return false;
++    tree.slots[i] = slot;
++    if (slot < tree.low) tree.low = slot;
++    if (slot > tree.high) tree.high = slot;
++    queries[i].pos = frame.rope.at(i);
++    tree.ancestors[i] = 0;
++    for (int j = 0; j <= i; ++j)
++      if (frame.visible(i, j, tree.target.window)) tree.ancestors[i] |= 1u << j;
++  }
++  return true;
++}
++} // namespace muse_mask

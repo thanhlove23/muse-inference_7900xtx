@@ -73,6 +73,7 @@ def test_defaults(monkeypatch):
         MUSE_LOGITS_DIRECT="1",
         MUSE_GPU_TOPK="1",
         MUSE_SPEC_TREE="1",
+        MUSE_R7_MASK="1",
         MUSE_SPEC_TREE_MAX_CHILDREN="4",
         MUSE_SPEC_TREE_MAX_DEPTH="15",
         MUSE_SPEC_TREE_TEMP="1.5",
@@ -103,6 +104,7 @@ def test_defaults(monkeypatch):
     assert glimmer.native_rocm_worker_environment(s_q4, {})["MUSE_VISION_DEVICE"] == "gpu"
     assert glimmer.native_rocm_worker_environment(s_q4, {"MUSE_VISION_DEVICE": "cpu"})["MUSE_VISION_DEVICE"] == "cpu"
     worker = glimmer.native_rocm_worker_environment
+    assert worker(s, {"MUSE_R7_MASK": "0"})["MUSE_R7_MASK"] == "0"
     assert worker(s_q4, {"MUSE_VISION_DEVICE": " cpu "})["MUSE_VISION_DEVICE"] == "cpu"
     with pytest.raises(ValueError, match="MUSE_VISION_DEVICE"):
         worker(s, {"MUSE_VISION_DEVICE": "auto"})
