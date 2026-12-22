@@ -1,5 +1,7 @@
 # 15-clean-fix2-stock
 
+[config.json 사용 안내](CONFIG.ko.md) · 설정 파일 위치, 샘플링 변경, 실행 옵션과 검사 방법
+
 RX 7900 XTX용 기본 프리셋이다. 원본 Muse Glimmer 1.5 30B INT4와 원본 DFlash2의 BF16 변환본을 사용한다. K15, Chunk 510, FP16 KV, 문맥 262,144, 접두사 캐시 2개, 동시 요청 1개로 설정했다. 기본 샘플링은 temperature 0.7, top_p 0.8, top_k 20이다. RMS 융합, CERT, VDirect G2는 활성화하고 HIP Graph와 1024 전용 경로는 비활성화했다.
 
 ## 실행판 복원
