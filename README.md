@@ -4,9 +4,9 @@
 
 ## Main preset · 기본 프리셋
 
-[15-clean-fix2-stock](presets/15-clean-fix2-stock/README.md) uses the original DFlash2 K15 draft, Chunk 510, FP16 KV and a 69,632-token context. Restoring the sealed launcher requires the matching native runtime. The wheel instructions below describe the base fork.
+[15-clean-fix2-stock](presets/15-clean-fix2-stock/README.md) uses the original DFlash2 K15 draft, Chunk 510, FP16 KV and a 262,144-token context on `127.0.0.1:8080`. Restoring the sealed launcher requires the matching native runtime. The wheel instructions below describe the base fork.
 
-기본 실행판은 [15-clean-fix2-stock](presets/15-clean-fix2-stock/README.md)입니다. 원본 DFlash2 K15, Chunk 510, 문맥 69,632, 샘플링 0.7 / 0.8 / 20을 사용합니다. 위 링크에서 실행판 복원 절차와 필요한 파일을 확인할 수 있습니다.
+기본 실행판은 [15-clean-fix2-stock](presets/15-clean-fix2-stock/README.md)입니다. 원본 DFlash2 K15, Chunk 510, 문맥 262,144, 포트 8080, 샘플링 0.7 / 0.8 / 20을 사용합니다. 위 링크에서 실행판 복원 절차와 필요한 파일을 확인할 수 있습니다.
 
 ## Base fork · 기반 프로젝트
 

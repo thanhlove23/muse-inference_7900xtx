@@ -48,7 +48,8 @@ def validate_profile(config):
         )
     require(option(config, "--host") == "127.0.0.1", "Only loopback is allowed")
     port = int(option(config, "--port"))
-    require(port not in PROTECTED and 1024 <= port <= 65535, "Invalid port")
+    require(port == 8080 and port not in PROTECTED, "Stock requires port 8080")
+    require(profile["context"] == 262144, "Stock requires 262144 context")
     env = config["environment"]
     for key, expected in FIXED_FEATURES.items():
         require(env.get(key) == expected, f"{key} 설정 불일치")
@@ -74,7 +75,7 @@ FIXED_FEATURES = {
     "MUSE_FA_MIN_KV": "16384",
     "MUSE_FA_MASK_SKIP": "0",
 }
-PROTECTED = {8080, 18764, 19222, 19223, *range(18800, 18900)}
+PROTECTED = {19263, 18764, 19222, 19223, *range(18800, 18900)}
 ENTRY, LIVE = 24120, 1792
 RETURN_SLOP, POLL = 4, 0.2
 HTTP_GRACE, GROUP_GRACE = 3, 4
