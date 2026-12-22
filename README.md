@@ -2,6 +2,14 @@
 
 **[English](#english) · [한국어](#한국어)**
 
+## Main preset · 기본 프리셋
+
+[15-clean-fix2-stock](presets/15-clean-fix2-stock/README.md) uses the original DFlash2 K15 draft, Chunk 510, FP16 KV and a 69,632-token context. Restoring the sealed launcher requires the matching native runtime. The wheel instructions below describe the base fork.
+
+기본 실행판은 [15-clean-fix2-stock](presets/15-clean-fix2-stock/README.md)입니다. 원본 DFlash2 K15, Chunk 510, 문맥 69,632, 샘플링 0.7 / 0.8 / 20을 사용합니다. 위 링크에서 실행판 복원 절차와 필요한 파일을 확인할 수 있습니다.
+
+## Base fork · 기반 프로젝트
+
 Independent Linux x86-64 / ROCm 10.x fork of [Meta's `muse-inference`](https://github.com/meta-models/muse-inference) (`v0.1.0rc7`, ExecuTorch `3c0b0e2a`) tuned for running **Muse Glimmer 1.5 30B (native INT4)** on **AMD Radeon RX 7900 XTX (`gfx1100`, 24 GiB VRAM)** — with 262K context, FP16 Rolling KV, DFlash2 K15 speculative decoding, and custom RDNA3 WMMA HIP kernels enabled out of the box.
 
 ---

@@ -1,0 +1,135 @@
+{
+  "argv": [
+    "{python}",
+    "-B",
+    "-m",
+    "muse_inference",
+    "serve",
+    "--model",
+    "{model}",
+    "--native-device",
+    "gpu",
+    "--native-kv-storage",
+    "fp16",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "19263",
+    "--context",
+    "69632",
+    "--concurrency",
+    "1",
+    "--prefix-cache-entries",
+    "2",
+    "--native-dflash-stats",
+    "--dflash",
+    "--dflash-n-draft",
+    "15",
+    "--dflash-draft",
+    "{draft}"
+  ],
+  "assets": [
+    {
+      "path": "{model}",
+      "size": 15681371132
+    },
+    {
+      "path": "{draft}",
+      "size": 1881127708
+    }
+  ],
+  "build": "376c00babf2fa896204d78b2f045bb9f6fac5722ae715630b7a830f139e2fe42",
+  "environment": {
+    "GGML_CUDA_DISABLE_GRAPHS": "1",
+    "GGML_HIP_RMSNORM_VEC_FIX": "0",
+    "MUSE_AUTO_CONTEXT": "0",
+    "MUSE_COMPACT_DFLASH_BF16": "0",
+    "MUSE_DECODE_KV256": "2",
+    "MUSE_DECODE_KV_PARTS": "13",
+    "MUSE_DECODE_QGO": "2",
+    "MUSE_DECODE_W4A16": "1",
+    "MUSE_DEFAULT_TEMPERATURE": "0.7",
+    "MUSE_DEFAULT_TOP_K": "20",
+    "MUSE_DEFAULT_TOP_P": "0.8",
+    "MUSE_DRAFT_DYNCONV_EXACT": "1",
+    "MUSE_EXPERIMENT_GPU_MASK": "1",
+    "MUSE_EXPERIMENT_SWA_SLICE": "1",
+    "MUSE_EXPERIMENT_W2_SWIGLU_DOWN": "1",
+    "MUSE_FA_MASK_SKIP": "0",
+    "MUSE_FA_MIN_KV": "16384",
+    "MUSE_FA_MODE": "1",
+    "MUSE_FUSE_GLU": "2",
+    "MUSE_FUSE_GLU_PARTS": "2",
+    "MUSE_FUSE_QGKV": "1",
+    "MUSE_FUSE_QGKV_PARTS": "2",
+    "MUSE_GPU_TOPK": "1",
+    "MUSE_HOST_FAST_COUNT": "1",
+    "MUSE_HOST_STOP_FAST": "1",
+    "MUSE_LOCAL_ROLLING_KV": "1",
+    "MUSE_LOGITS_DIRECT": "1",
+    "MUSE_LOG_TURNS": "1",
+    "MUSE_PREFILL_FUSE_QGKV": "1",
+    "MUSE_PREFILL_MODE": "1b",
+    "MUSE_PREFIX_RETAIN_256": "1",
+    "MUSE_R3_NORM_PAIR": "1",
+    "MUSE_R3_PREFILL_NOLOGITS": "1",
+    "MUSE_R3_Q1024_SCAN": "0",
+    "MUSE_R3_SETTLE_BATCH": "1",
+    "MUSE_R3_TERMINAL_QUERY_SKIP": "1",
+    "MUSE_R7_MASK": "1",
+    "MUSE_SPEC_TREE": "1",
+    "MUSE_SPEC_TREE_MAX_CHILDREN": "4",
+    "MUSE_SPEC_TREE_MAX_DEPTH": "15",
+    "MUSE_SPEC_TREE_TEMP": "1.5",
+    "MUSE_VDIRECT_510": "1",
+    "MUSE_VERIFY_GU_REUSE": "9",
+    "MUSE_VERIFY_SHORTLIST": "1",
+    "MUSE_VISION_DEVICE": "cpu",
+    "MUSE_VRAM_RESERVE_MIB": "1536",
+    "MUSE_W3_CERT_ZERO": "1",
+    "MUSE_W3_TRACE": "1",
+    "MUSE_W3_VD_HIP_PATH": "muse_inference/_native/libggml-hip.so",
+    "MUSE_W6_COLD_DRAFT_TAIL": "0"
+  },
+  "preset": "after16+3-15-clean-fix2-chunk510",
+  "private_hip_sha256": "df9666b6af4418e78e5c14c88a211fd019ee4b4293b3c6f3b355fa599be52521",
+  "profile": {
+    "cold_tail_eligible": false,
+    "context": 69632,
+    "device": "RX 7900 XTX",
+    "dflash_K": 15,
+    "kv": "fp16",
+    "logical_concurrency": 1,
+    "physical_owners": 4,
+    "prefill_chunk": 510,
+    "prefix_entries": 2,
+    "replaces_production": false,
+    "vDirect_G2_1024": false
+  },
+  "providers": [
+    {
+      "path": "{python_realpath}",
+      "sha256": "708fefcd7df61b1327cb7b9740fafd42cb2f6cd1d387378892d4a28b7479fb78"
+    },
+    {
+      "path": "/opt/rocm/core-10.1/lib/libamdhip64.so.7.16.26385-0000000",
+      "sha256": "5ad5a94ea0c3a4152b83925330c6c9a59739d4239b3c5e048aa89e1dad609a0a"
+    },
+    {
+      "path": "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+      "sha256": "6723c90ec9f5c64cbebc34bbeaf41795ffd7b65d0610d4f9c6fbaf447380abfc"
+    },
+    {
+      "path": "/opt/rocm/core-10.1/lib/libhipblas.so.3.7",
+      "sha256": "a81453cbacb5f529185aa231dfd6392ebb42353192e71a7dec4280a00118289b"
+    },
+    {
+      "path": "/opt/rocm/core-10.1/lib/librocblas.so.5.7",
+      "sha256": "d2722466fcc2e0674201c751f8ef0a2b57683ad584e6f8b15dd46ca21371d238"
+    },
+    {
+      "path": "/opt/rocm/core-10.1/lib/libhsa-runtime64.so.1.21.0",
+      "sha256": "676299ffa5f6b00180b8147ff65643d37b30bb39936282850ed55d9d23b7985e"
+    }
+  ]
+}

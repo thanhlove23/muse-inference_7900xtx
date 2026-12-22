@@ -1,0 +1,461 @@
+#!/usr/bin/python3 -B
+"""Run the fixed, local, Chunk 510 After16 preset; --check never starts it."""
+
+import argparse
+import fcntl
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import secrets
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+HERE = Path(__file__).resolve(strict=True).parent
+GPU = Path("/sys/bus/pci/devices/0000:03:00.0")
+KFD = Path("/sys/class/kfd/kfd/proc")
+LOCK = "/tmp/ember-mxfp4-gpu.lock"
+NEFON_LOCK = "/mnt/data/qunt_workspace/.nefon-gpu-lease-7900xtx"
+HOST_LOCK = "/tmp/muse-b8-host-build.lock"
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def option(config, flag):
+    argv = config["argv"]
+    require(argv.count(flag) == 1 and argv[-1] != flag, f"Invalid option {flag}")
+    return argv[argv.index(flag) + 1]
+
+
+def validate_profile(config):
+    profile = config["profile"]
+    for key, flag in [
+        ("context", "--context"),
+        ("prefix_entries", "--prefix-cache-entries"),
+        ("dflash_K", "--dflash-n-draft"),
+        ("kv", "--native-kv-storage"),
+        ("logical_concurrency", "--concurrency"),
+    ]:
+        require(
+            str(profile[key]).lower() == option(config, flag), f"Profile mismatch {key}"
+        )
+    require(option(config, "--host") == "127.0.0.1", "Only loopback is allowed")
+    port = int(option(config, "--port"))
+    require(port not in PROTECTED and 1024 <= port <= 65535, "Invalid port")
+    env = config["environment"]
+    for key, expected in FIXED_FEATURES.items():
+        require(env.get(key) == expected, f"{key} 설정 불일치")
+    require(profile["prefill_chunk"] == 510, "Chunk 510 설정 불일치")
+    require(
+        profile["vDirect_G2_1024"] is False and not env.get("MUSE_W3_VD_ENDPOINT"),
+        "Chunk 510에서는 1024 전용 VDirect 엔드포인트를 사용할 수 없습니다.",
+    )
+    require(
+        option(config, "--model") == config["assets"][0]["path"], "모델 경로 불일치"
+    )
+    require(config["argv"].count("--dflash") == 1, "DFlash 설정 불일치")
+    return port
+
+
+FIXED_FEATURES = {
+    "MUSE_R3_NORM_PAIR": "1",
+    "GGML_CUDA_DISABLE_GRAPHS": "1",
+    "MUSE_R3_Q1024_SCAN": "0",
+    "MUSE_W3_CERT_ZERO": "1",
+    "MUSE_VDIRECT_510": "1",
+    "MUSE_FA_MODE": "1",
+    "MUSE_FA_MIN_KV": "16384",
+    "MUSE_FA_MASK_SKIP": "0",
+}
+PROTECTED = {8080, 18764, 19222, 19223, *range(18800, 18900)}
+ENTRY, LIVE = 24120, 1792
+RETURN_SLOP, POLL = 4, 0.2
+HTTP_GRACE, GROUP_GRACE = 3, 4
+
+
+def sha(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def load_support(here):
+    # The caller checks package hashes first. Avoid loading the HTTP framework
+    # into the supervisor or the CPU-only --check process.
+    path = here / "muse_inference/_sealed_launch.py"
+    spec = importlib.util.spec_from_file_location("_sealed_launch_support", path)
+    support = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(support)
+    return support
+
+
+def checked():
+    seen = {}
+    files = list((HERE / "muse_inference").rglob("*"))
+    require(
+        not any(x.is_symlink() for x in files), "동봉 파일에 심볼릭 링크가 있습니다."
+    )
+    allowed = {
+        "muse-after16-plus3",
+        "config.json",
+        *(str(x.relative_to(HERE)) for x in files if x.is_file()),
+    }
+    for line in (HERE / "SHA256SUMS").read_text().splitlines():
+        want, name = line.split("  ", 1)
+        require(
+            name in allowed and name not in seen, "패키지 경로/목록이 바뀌었습니다."
+        )
+        seen[name] = want
+    require(seen.keys() == allowed, "동봉 패키지 파일 목록이 바뀌었습니다.")
+    for name, want in seen.items():
+        path = HERE / name
+        require(
+            path.resolve(strict=True) == path and path.is_file(),
+            f"경로 확인 실패: {name}",
+        )
+        if name == "config.json":
+            config_bytes = path.read_bytes()
+            actual = hashlib.sha256(config_bytes).hexdigest()
+        else:
+            actual = sha(path)
+        require(actual == want, f"파일 확인 실패: {name}")
+    sealed = json.loads(config_bytes)
+    validate_profile(sealed)
+    for v in sealed["assets"]:
+        path = Path(v["path"])
+        s = path.lstat()
+        require(
+            path.resolve() == path
+            and stat.S_ISREG(s.st_mode)
+            and (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns)
+            == tuple(v[k] for k in ("dev", "ino", "size", "ns")),
+            "기존 모델 또는 draft metadata 변경. 실행하지 않았습니다.",
+        )
+    py = sealed["providers"][0]
+    python = Path(py["path"])
+    require(
+        Path(sealed["argv"][0]).resolve(strict=True) == python
+        and sha(python) == py["sha256"],
+        "고정 Python이 바뀌었습니다.",
+    )
+    load_support(HERE).support_pins(sealed)
+    return sealed
+
+
+def launch_pins(sealed, fd):
+    support = load_support(HERE)
+    pins = support.support_pins(sealed)
+    return {
+        **pins,
+        **support.gpu_visibility(GPU, support.TOPOLOGY),
+        support.LEASE_ENV: str(fd),
+    }
+
+
+def kfd():
+    return [int(p.name) for p in KFD.iterdir() if p.name.isdigit()]
+
+
+def listeners():
+    return {
+        int(row.split()[1].rsplit(":", 1)[1], 16)
+        for table in ("tcp", "tcp6")
+        for row in Path("/proc/net", table).read_text().splitlines()[1:]
+        if row.split()[3] == "0A"
+    }
+
+
+def free():
+    return (
+        int((GPU / "mem_info_vram_total").read_text())
+        - int((GPU / "mem_info_vram_used").read_text())
+    ) / 2**20
+
+
+def lock(name):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        a, b = os.fstat(fd), os.stat(name, follow_symlinks=False)
+        require(
+            stat.S_ISREG(a.st_mode) and os.path.samestat(a, b),
+            "공용 잠금 파일이 바뀌었습니다.",
+        )
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def proc_stat(pid):
+    a = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    return a[0], int(a[1]), int(a[2]), int(a[3]), int(a[19])
+
+
+class OwnedGroup:
+    """Do not reap the HTTP session leader until its own process group is drained."""
+
+    def __init__(self, child):
+        self.child = child
+        self.pid = child.pid
+        self.start = None
+
+    def check(self):
+        _, ppid, pgid, sid, start = proc_stat(self.pid)
+        require(
+            ppid == os.getpid()
+            and pgid == sid == self.pid
+            and (self.start is None or start == self.start),
+            "HTTP 그룹 생산자 신원 불일치",
+        )
+        self.start = start
+
+    def exited(self):
+        # WNOWAIT holds the PID even when the HTTP leader exits first; no poll()
+        # or wait() on this Popen while group signals remain possible.
+        self.check()
+        return (
+            os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            is not None
+        )
+
+    def tag(self, pid):
+        try:
+            s, _, pgid, sid, _ = proc_stat(pid)
+            return pgid == sid == self.pid, s not in ("Z", "X")
+        except (FileNotFoundError, ProcessLookupError):
+            # A probe can briefly leave a KFD entry after its OS PID is gone.
+            # Only the shutdown gate requires the KFD directory literally empty.
+            return None, False
+
+    def live(self):
+        self.check()
+        for p in Path("/proc").iterdir():
+            if p.name.isdecimal():
+                own, live = self.tag(int(p.name))
+                if own and live:
+                    return True
+        return False
+
+    def send(self, sig, *, whole_group=False):
+        self.check()
+        try:
+            (os.killpg if whole_group else os.kill)(self.pid, sig)
+        except ProcessLookupError:
+            pass
+
+
+def wait_for(test, seconds):
+    end = time.monotonic() + seconds
+    while True:
+        if test():
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(POLL)
+
+
+def wait_for_return(owner, board_before, tracked):
+    """Never release on a timer. Only an explicit acknowledgement can accept VRAM drift."""
+    normal_min = board_before - RETURN_SLOP
+    warn_at = time.monotonic() + 10
+    stable = 0
+    recovery = None
+    acknowledged = False
+    while stable < 3:
+        try:
+            drained = owner.exited() and not owner.live()
+            users = kfd()
+            ports = sorted(listeners() & tracked)
+            available = free()
+            clear = drained and not users and not ports
+            detail = (
+                f"그룹 종료={drained}, KFD={users}, 포트={ports}, "
+                f"여유={available:.1f}MiB, 정상 기준={normal_min:.1f}MiB"
+            )
+            if recovery is not None and recovery.is_dir() and not recovery.is_symlink():
+                recovery.rmdir()
+                recovery = None
+                if clear and available >= ENTRY:
+                    acknowledged = True
+                    stable = 0
+                    print(
+                        "메모리 기준 변경 확인. 장치 반환을 다시 검사합니다.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+            if not clear or available < ENTRY:
+                acknowledged = False
+            threshold = ENTRY if acknowledged else normal_min
+            stable = stable + 1 if clear and available >= threshold else 0
+        except (OSError, RuntimeError, ValueError) as exc:
+            stable = 0
+            acknowledged = False
+            detail = f"반환 확인 오류 {exc}"
+        if time.monotonic() >= warn_at and stable < 3:
+            if recovery is None:
+                recovery = HERE / "state" / ("confirm-return-" + secrets.token_hex(12))
+            print(
+                f"GPU 복구 대기 • {detail} • 잠금 유지\n"
+                f'외부 VRAM 변화만 남았을 때 수동 확인 명령: mkdir -- "{recovery}"',
+                file=sys.stderr,
+                flush=True,
+            )
+            warn_at = time.monotonic() + 30
+        if stable < 3:
+            time.sleep(POLL)
+    return acknowledged
+
+
+def return_gpu(owner, board_before, tracked):
+    """Only the protected child/group is signaled; last-close owns flock release."""
+    try:
+        if not owner.exited():
+            # Let the HTTP layer stop accepting requests and run its ordinary
+            # lifecycle first. A crashed leader skips straight to group drain.
+            owner.send(signal.SIGTERM)
+            wait_for(owner.exited, HTTP_GRACE)
+        if owner.live():
+            owner.send(signal.SIGTERM, whole_group=True)
+            if not wait_for(lambda: not owner.live(), GROUP_GRACE):
+                owner.send(signal.SIGKILL, whole_group=True)
+    except (OSError, RuntimeError, ValueError) as e:
+        print(
+            f"정리 신원/상태 확인 실패: {e}. GPU 잠금 유지.",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    recovered = wait_for_return(owner, board_before, tracked)
+    # The direct leader is known exited and now cannot race another group
+    # syscall. wait() reaps only this child.
+    status = owner.child.wait()
+    return 75 if recovered else status
+
+
+def serve(sealed):
+    try:
+        lease = lock(NEFON_LOCK)
+    except BlockingIOError as exc:
+        raise RuntimeError("RX 7900 XTX 공용 잠금이 사용 중입니다.") from exc
+    try:
+        return serve_locked(sealed, lease)
+    finally:
+        os.close(lease)
+
+
+def serve_locked(sealed, lease):
+    tracked = PROTECTED | {int(option(sealed, "--port"))}
+    fd = lock(LOCK)
+    owner, board_before = None, None
+    stop = 0
+
+    def request_stop(signum, _frame):
+        nonlocal stop
+        stop = signum
+
+    # Retain exited direct children for the WNOWAIT ownership fence.
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, request_stop)
+    try:
+        host = lock(HOST_LOCK)
+        try:
+            require(
+                not kfd() and not (listeners() & tracked) and free() >= ENTRY,
+                f"GPU/보호 포트가 사용 중이거나 여유가 {ENTRY}MiB 미만입니다. 다른 앱은 건드리지 않았습니다.",
+            )
+            state = HERE / "state"
+            state.mkdir(mode=0o700, exist_ok=True)
+            require(state == state.resolve(), "로컬 state 경로가 바뀌었습니다.")
+            env = {
+                "PATH": "/usr/bin:/bin",
+                "HOME": str(Path.home()),
+                "LANG": "C.UTF-8",
+                "PYTHONPATH": str(HERE),
+                "PYTHONNOUSERSITE": "1",
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "XDG_CACHE_HOME": str(state),
+                "HF_HUB_OFFLINE": "1",
+                "TRANSFORMERS_OFFLINE": "1",
+            }
+            env.update(sealed["environment"])
+            env.update(launch_pins(sealed, fd))
+            board_before = free()
+            require(
+                not stop
+                and not kfd()
+                and not (listeners() & tracked)
+                and board_before >= ENTRY,
+                "실행 직전 중단 요청, 장치, 포트 또는 메모리 상태가 바뀌었습니다.",
+            )
+            owner = OwnedGroup(
+                subprocess.Popen(
+                    sealed["argv"],
+                    cwd=HERE,
+                    env=env,
+                    start_new_session=True,
+                    pass_fds=(fd, lease),
+                )
+            )
+        finally:
+            os.close(host)
+        while not stop and not owner.exited():
+            require(
+                free() >= LIVE
+                and all(owner.tag(pid)[0] is not False for pid in kfd())
+                and not (listeners() & PROTECTED),
+                f"VRAM 여유가 {LIVE}MiB 미만이거나 다른 장치 작업이 시작돼 이 서버만 종료합니다.",
+            )
+            time.sleep(POLL)
+    finally:
+        if owner is not None:
+            status = return_gpu(owner, board_before, tracked)
+            if status == 75:
+                stop = 0  # An exceptional release cannot count as a normal benchmark.
+        # No LOCK_UN: HTTP/probe/native can hold this exact OFD. It is released
+        # only when the last reference is closed, including after a crash.
+        os.close(fd)
+    return 128 + stop if stop else 128 - status if status < 0 else status
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
+        "--check",
+        action="store_true",
+        help="설정·파일·동적 로더 경로만 검사. 모델/서버/GPU 실행 안 함.",
+    )
+    args = p.parse_args()
+    try:
+        config = checked()
+        if args.check:
+            profile = config["profile"]
+            env = config["environment"]
+            print(
+                f"PASS {config['preset']} • {profile['context']:,} {profile['kv'].upper()} "
+                f"• prefix{profile['prefix_entries']} • K{profile['dflash_K']} "
+                f"• 127.0.0.1:{option(config, '--port')} • RMS ON • HIP Graph OFF "
+                f"• Chunk 510 • CERT ON • VDirect510 ON "
+                f"• temperature={env['MUSE_DEFAULT_TEMPERATURE']} "
+                f"top_p={env['MUSE_DEFAULT_TOP_P']} top_k={env['MUSE_DEFAULT_TOP_K']} "
+                f"• 서버 및 GPU 미실행"
+            )
+        else:
+            sys.exit(serve(config))
+    except (
+        OSError,
+        RuntimeError,
+        ValueError,
+        KeyError,
+        TypeError,
+        subprocess.SubprocessError,
+    ) as e:
+        print(f"실행기: {e}", file=sys.stderr)
+        sys.exit(1)
