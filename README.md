@@ -48,11 +48,22 @@ RX 7900 XTX 한 장에서 측정한 Seven R4의 **DFlash2 K15 기본 설정** �
 디코드 속도는 첫 토큰 이후의 추론 토큰과 답변 토큰을 합산해 계산했습니다. 2회 측정한 행은 두 결과의 평균입니다.
 `xhigh` 두 요청은 생성 토큰의 99% 이상이 추론에 쓰인 상태에서 출력 한도에 도달했습니다.
 
-별도 장문 검색 테스트는 최대 자식 수를 12로 두고 `temperature=0`(greedy), `reasoning_effort=low`, `seed=42`, `max_tokens=128`로 실행했습니다. `top_p`와 `top_k`는 지정하지 않았습니다.
-캐시 없이 36,011토큰을 입력해 첫 토큰까지 **29.66초**가 걸렸습니다.
-유효 프리필은 **1,214.3 tok/s**, 측정 중 GPU 전체 VRAM 사용량은 최대 **약 21.1 GiB**였습니다.
+#### 캐시 재사용 없는 프리필 성능
 
-#### 기존 INT4와의 성능 비교 (`reasoning_effort=low`, `seed=42`)
+36,011토큰 검색에서 Seven R4는 이전 NVFP4 엔진(`id15`)보다 **2.04배** 빠르게 입력을 처리했습니다. 첫 토큰까지 걸린 시간은 **60.41초에서 29.66초로 30.75초 단축**됐습니다.
+
+| 작업 | 이전 NVFP4 (tok/s) | Seven R4 (tok/s) | 이전 NVFP4 대비 | 기존 INT4 (tok/s) | INT4 대비 |
+|---|---:|---:|---:|---:|---:|
+| 한국어 장문 · 2,048토큰 | 976.4 | **1,192.8** | +22.2% | 1,096.3 | +8.8% |
+| 장문 검색 · 36,011토큰 | 596.1 | **1,214.3** | +103.7% | 1,295.9 | −6.3% |
+
+유효 프리필 처리량은 입력 토큰 수를 HTTP 요청부터 첫 추론 또는 답변 토큰을 받을 때까지 걸린 시간으로 나눈 값입니다.
+RX 7900 XTX 한 장에서 작업별로 같은 프롬프트를 엔진마다 한 번씩 측정했습니다. 이 비교에서 Seven R4의 최대 자식 수는 12였습니다(배포 기본값 8).
+
+- **한국어 장문** — `temperature=1.0`, `top_p=0.95`, `top_k=64`, `reasoning_effort=xhigh`, `seed=42`.
+- **장문 검색** — `temperature=0`(greedy), `reasoning_effort=low`, `seed=42`, `max_tokens=128`. `top_p`와 `top_k`는 지정하지 않았습니다. Seven R4 측정 중 GPU 전체 VRAM 사용량은 최대 **약 21.1 GiB**였습니다.
+
+#### 기존 INT4와의 디코드 성능 비교 (`reasoning_effort=low`, `seed=42`)
 
 기존 RDNA3 INT4 벤치마크와 같은 프롬프트, 추론 강도, 시드로 Seven R4(`1.8 / 8 / 15`)를 측정한 결과입니다.
 
@@ -129,11 +140,22 @@ The draft tree used a temperature of 1.8, up to 8 children per node, and a depth
 Decode speed counts both reasoning and answer tokens generated after the first token. Rows with two runs show the mean.
 Both `xhigh` requests reached the output limit, with reasoning accounting for at least 99% of generated tokens.
 
-A separate long-context retrieval test used up to 12 children per node, `temperature=0` (greedy), `reasoning_effort=low`, `seed=42`, and `max_tokens=128`. The request omitted `top_p` and `top_k`.
-The prompt contained 36,011 tokens with no cache reuse.
-Time to first token was **29.66 seconds**, effective prefill throughput was **1,214.3 tok/s**, and total GPU memory use peaked at **about 21.1 GiB**.
+#### Prefill performance without cache reuse
 
-#### Comparison with the previous INT4 release (`reasoning_effort=low`, `seed=42`)
+On the 36,011-token retrieval task, Seven R4 delivered **2.04× the prefill throughput** of the earlier NVFP4 engine (`id15`). Time to first token **fell by 30.75 seconds**, from **60.41 to 29.66 seconds**.
+
+| Task | Earlier NVFP4 (tok/s) | Seven R4 (tok/s) | vs. earlier NVFP4 | INT4 baseline (tok/s) | vs. INT4 |
+|---|---:|---:|---:|---:|---:|
+| Long-form Korean · 2,048 tokens | 976.4 | **1,192.8** | +22.2% | 1,096.3 | +8.8% |
+| Retrieval · 36,011 tokens | 596.1 | **1,214.3** | +103.7% | 1,295.9 | −6.3% |
+
+Effective prefill throughput is the input token count divided by the time from sending the HTTP request to receiving the first reasoning or answer token.
+Each engine ran the same prompt once per task on a single RX 7900 XTX. Seven R4 used up to 12 children per node in this comparison. The release default is 8.
+
+- **Long-form Korean** — `temperature=1.0`, `top_p=0.95`, `top_k=64`, `reasoning_effort=xhigh`, `seed=42`.
+- **Retrieval** — `temperature=0` (greedy), `reasoning_effort=low`, `seed=42`, `max_tokens=128`. The request omitted `top_p` and `top_k`. Total GPU memory use peaked at **about 21.1 GiB** during the Seven R4 run.
+
+#### Decode performance vs. the previous INT4 release (`reasoning_effort=low`, `seed=42`)
 
 Seven R4 used the same prompts, reasoning effort, and seed as the earlier RDNA3 INT4 benchmark.
 The draft tree settings were `1.8 / 8 / 15` (temperature / maximum children per node / depth).
