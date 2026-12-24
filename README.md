@@ -35,6 +35,9 @@ muse-inference serve
 RX 7900 XTX 한 장에서 측정한 Seven R4의 **DFlash2 K15 기본 설정** 결과입니다.
 트리 온도는 1.8, 최대 자식 수는 8, 깊이는 15입니다.
 
+- **답변 샘플링** — 네 작업 모두 `temperature=1.0`, `top_p=0.95`, `top_k=64`를 사용했습니다.
+- **시드** — 2회 측정한 작업은 각각 `seed=42`와 `seed=43`, 1회 측정한 작업은 `seed=42`를 사용했습니다.
+
 | 작업 | 입력 토큰 | 추론 강도 | 측정 횟수 | 초안 수락률 | 디코드(tok/s) |
 |---|---:|---|---:|---:|---:|
 | 한국어 단락 작성 | 187 | low | 2 | 14.45% | 78.93 |
@@ -45,12 +48,17 @@ RX 7900 XTX 한 장에서 측정한 Seven R4의 **DFlash2 K15 기본 설정** �
 디코드 속도는 첫 토큰 이후의 추론 토큰과 답변 토큰을 합산해 계산했습니다. 2회 측정한 행은 두 결과의 평균입니다.
 `xhigh` 두 요청은 생성 토큰의 99% 이상이 추론에 쓰인 상태에서 출력 한도에 도달했습니다.
 
-별도 장문 검색 테스트(최대 자식 수 12)에서는 캐시 없이 36,011토큰을 입력해 첫 토큰까지 **29.66초**가 걸렸습니다.
+별도 장문 검색 테스트는 최대 자식 수를 12로 두고 `temperature=0`(greedy), `reasoning_effort=low`, `seed=42`, `max_tokens=128`로 실행했습니다. `top_p`와 `top_k`는 지정하지 않았습니다.
+캐시 없이 36,011토큰을 입력해 첫 토큰까지 **29.66초**가 걸렸습니다.
 유효 프리필은 **1,214.3 tok/s**, 측정 중 GPU 전체 VRAM 사용량은 최대 **약 21.1 GiB**였습니다.
 
-#### 기존 INT4 대비 동일 조건 비교 (`reasoning_effort=low`, `seed=42`)
+#### 기존 INT4와의 성능 비교 (`reasoning_effort=low`, `seed=42`)
 
-기존 RDNA3 INT4 벤치마크와 동일한 프롬프트·`reasoning_effort=low`·`seed=42` 조건에서 Seven R4(`1.8 / 8 / 15`)를 측정한 결과입니다.
+기존 RDNA3 INT4 벤치마크와 같은 프롬프트, 추론 강도, 시드로 Seven R4(`1.8 / 8 / 15`)를 측정한 결과입니다.
+
+- **Greedy** — 앞 세 행과 장문 검색 두 행은 `temperature=0`으로 실행했습니다. Greedy 요청에서는 `top_p`와 `top_k`를 따로 지정하지 않았습니다.
+- **Sampled** — `think_c · sampled`만 `temperature=1.0`, `top_p=0.95`, `top_k=64`를 사용했습니다.
+- **출력 한도와 반복 횟수** — 짧은 요청은 `max_tokens=256`으로 INT4는 3회, NVFP4는 1회 측정했습니다. 장문 검색은 `max_tokens=512`로 실행했습니다.
 
 | 작업 | 기존 INT4 (tok/s) | Seven R4 NVFP4 (tok/s) | 향상 | INT4 ms/verify | NVFP4 ms/verify | NVFP4 tok/verify |
 |---|---:|---:|---:|---:|---:|---:|
@@ -103,6 +111,9 @@ On subsequent starts, run only `muse-inference serve`.
 These results were measured on a single RX 7900 XTX using Seven R4 with the **default DFlash2 K15 settings**.
 The draft tree used a temperature of 1.8, up to 8 children per node, and a depth of 15.
 
+- **Response sampling** — All four tasks used `temperature=1.0`, `top_p=0.95`, and `top_k=64`.
+- **Seeds** — Two-run tasks used `seed=42` and `seed=43`. Single-run tasks used `seed=42`.
+
 | Task | Input tokens | Reasoning effort | Runs | Draft acceptance | Decode (tok/s) |
 |---|---:|---|---:|---:|---:|
 | Korean paragraph writing | 187 | low | 2 | 14.45% | 78.93 |
@@ -113,7 +124,8 @@ The draft tree used a temperature of 1.8, up to 8 children per node, and a depth
 Decode speed counts both reasoning and answer tokens generated after the first token. Rows with two runs show the mean.
 Both `xhigh` requests reached the output limit, with reasoning accounting for at least 99% of generated tokens.
 
-A separate long-context retrieval test used up to 12 children per node and a 36,011-token prompt with no cache reuse.
+A separate long-context retrieval test used up to 12 children per node, `temperature=0` (greedy), `reasoning_effort=low`, `seed=42`, and `max_tokens=128`. The request omitted `top_p` and `top_k`.
+The prompt contained 36,011 tokens with no cache reuse.
 Time to first token was **29.66 seconds**, effective prefill throughput was **1,214.3 tok/s**, and total GPU memory use peaked at **about 21.1 GiB**.
 
 #### Comparison with the previous INT4 release (`reasoning_effort=low`, `seed=42`)
@@ -121,6 +133,10 @@ Time to first token was **29.66 seconds**, effective prefill throughput was **1,
 Seven R4 used the same prompts, reasoning effort, and seed as the earlier RDNA3 INT4 benchmark.
 The draft tree settings were `1.8 / 8 / 15` (temperature / maximum children per node / depth).
 INT4 is included here only as a benchmark baseline.
+
+- **Greedy** — The first three rows and both retrieval tests used `temperature=0`. Greedy requests omitted `top_p` and `top_k`.
+- **Sampled** — Only `think_c · sampled` used `temperature=1.0`, `top_p=0.95`, and `top_k=64`.
+- **Output limits and runs** — Each short prompt ran three times on INT4 and once on NVFP4 with `max_tokens=256`. Both retrieval tests used `max_tokens=512`.
 
 | Task | INT4 baseline (tok/s) | Seven R4 NVFP4 (tok/s) | Speedup | INT4 ms/verify | NVFP4 ms/verify | NVFP4 tok/verify |
 |---|---:|---:|---:|---:|---:|---:|
