@@ -69,6 +69,11 @@ RX 7900 XTX 한 장에서 측정한 Seven R4의 **DFlash2 K15 기본 설정** �
 | 11,072 tokens (needle PASS) | 156.13 | **159.40** | +2.1% | 51.24 | **45.67** | 7.320 |
 | 43,802 tokens (needle PASS) | 133.59 | **156.89** | +17.4% | 56.36 | **45.29** | 7.158 |
 
+### 감사의 글
+
+NVFP4 커널 설계에 참고한 [volta-fp4](https://github.com/DFveloper/volta-fp4)를 공개해 주신 DFveloper님께 감사드립니다.
+이 프로젝트의 K-major 가중치 배치, 스케일 사전 변환, FP4 고속 복원 기법을 참고해 AMD RDNA3에 맞도록 HIP과 WMMA로 구현했습니다.
+
 [엔진과 모델 변환](docs/seven-r4.md) · [기본 설정](default_config.toml) · [Apache-2.0 라이선스](LICENSE)
 
 Meta의 muse-inference를 기반으로 하며, 모델 가중치에는 Meta의 별도 이용 조건이 적용됩니다.
@@ -146,6 +151,11 @@ INT4 is included here only as a benchmark baseline.
 | `think_c` · sampled | 72.53 | **86.25** | +18.9% | 49.71 | **41.06** | 3.556 |
 | 11,072 tokens (needle PASS) | 156.13 | **159.40** | +2.1% | 51.24 | **45.67** | 7.320 |
 | 43,802 tokens (needle PASS) | 133.59 | **156.89** | +17.4% | 56.36 | **45.29** | 7.158 |
+
+### Acknowledgements
+
+We thank DFveloper for sharing [volta-fp4](https://github.com/DFveloper/volta-fp4), which informed our NVFP4 kernel design.
+We adapted the project's K-major weight layout, scale preprocessing, and fast FP4 decoding techniques for AMD RDNA3 using HIP and WMMA.
 
 [Engine and model conversion (Korean)](docs/seven-r4.md) · [Default configuration](default_config.toml) · [Apache 2.0 license](LICENSE)
 
