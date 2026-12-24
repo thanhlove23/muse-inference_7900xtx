@@ -1,4 +1,4 @@
-"""CPU checks against Seven R4's native block and server contracts."""
+"""CPU checks against Seven R6's native block and server contracts."""
 
 import io
 import json
@@ -54,15 +54,18 @@ def test_profile_only_applies_to_nvfp4(tmp_path, monkeypatch):
             assert os.environ["MUSE_VISION_DEVICE"] == "cpu"
             assert os.environ["MUSE_SWA_WMMA"] == "1"
             assert os.environ["MUSE_DOSA_SPARSE"] == "1"
+            assert os.environ["MUSE_NV4_PREFIX_NAMESPACE"] == (
+                "5cf3fb4cd04d53185688a8e2ed9dbfe596f0d9ae5cff5d1653f68eb7ff4e2a30"
+            )
     assert os.environ["MUSE_SPEC_TREE_TEMP"] == "1.5"
     with zipfile.ZipFile(model, "w") as z:
         z.writestr("program.ptg", "legacy")
-    with pytest.raises(ValueError, match="Only Seven R4 NVFP4"), glimmer.serving_environment(model):
+    with pytest.raises(ValueError, match="Only Seven R6 NVFP4"), glimmer.serving_environment(model):
         pytest.fail("legacy model accepted")
     assert os.environ["MUSE_SPEC_TREE_TEMP"] == "1.5"
 
 
-def test_r7_public_cli(tmp_path):
+def test_r8_public_cli(tmp_path):
     """Exercise the packaged entry point independently of the in-process backend mocks."""
     import subprocess
     import sys
@@ -75,6 +78,7 @@ def test_r7_public_cli(tmp_path):
         )
 
     assert cli("--version").stdout.strip() == "r8(nvfp4)"
+    assert "Seven R6" in cli("serve", "--help").stdout
     assert "--variant" not in cli("pull", "--help").stdout
     listing = cli("pull", "--list")
     assert listing.returncode == 0 and "native-nvfp4" in listing.stdout and "int4" not in listing.stdout
@@ -85,4 +89,4 @@ def test_r7_public_cli(tmp_path):
         archive.writestr("nvfp4-contract.json", "{}")
         archive.writestr("program.ptg", "legacy")
     rejected = cli("serve", "--model", str(fake))
-    assert rejected.returncode == 1 and "Only Seven R4 NVFP4" in rejected.stderr
+    assert rejected.returncode == 1 and "Only Seven R6 NVFP4" in rejected.stderr

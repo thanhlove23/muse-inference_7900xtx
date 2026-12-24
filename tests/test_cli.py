@@ -420,7 +420,7 @@ def test_invalid_configuration_is_rejected(tmp_path, setting):
 
 
 @pytest.mark.parametrize(("backend", "hint"), [
-    ("rocm", "Only Seven R4 NVFP4 is supported. Run muse-inference pull glimmer."),
+    ("rocm", "Only Seven R6 NVFP4 is supported. Run muse-inference pull glimmer."),
     (None, "Run muse-inference pull glimmer or pass --model /path/to/model.pte."),
 ])
 def test_serve_without_a_model_names_what_this_build_serves(monkeypatch, capsys, backend, hint):

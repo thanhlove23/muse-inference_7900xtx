@@ -47,11 +47,11 @@ def test_r7_preserves_legacy_files(hub, rocm_glimmer, monkeypatch, capsys):
     assert main(["serve"]) == 1
     assert "pull glimmer" in capsys.readouterr().err
     assert main(["serve", "--model", str(old)]) == 1
-    assert "Only Seven R4 NVFP4" in capsys.readouterr().err
+    assert "Only Seven R6 NVFP4" in capsys.readouterr().err
     config = hub.state.parent / "legacy.toml"
     config.write_text(f'model = "{old}"\n')
     assert main(["serve", "--config", str(config)]) == 1
-    assert "Only Seven R4 NVFP4" in capsys.readouterr().err
+    assert "Only Seven R6 NVFP4" in capsys.readouterr().err
     assert main(["pull", "--remove"]) == 0
     assert old.read_bytes() == b"old" and hub.state.read_text() == str(old)
 

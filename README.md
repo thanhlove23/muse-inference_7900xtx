@@ -1,11 +1,11 @@
-# muse-inference · r7(nvfp4)
+# muse-inference · r8(nvfp4)
 
 [한국어](#한국어) · [English](#english)
 
 ## 한국어
 
 **Radeon RX 7900 XTX**에서 Meta Muse Glimmer 1.5 30B를 실행하는 NVFP4 전용 배포판입니다.
-Seven R4 엔진으로 텍스트와 이미지 입력을 처리하고 OpenAI 호환 API를 제공합니다.
+Seven R6 수정판(`cc00e0ff96`)으로 텍스트와 이미지 입력을 처리하고 OpenAI 호환 API를 제공합니다.
 
 - RDNA3 전용 HIP 커널, K-major 가중치 배치, WMMA 연산
 - DFlash2 K15 추측 디코딩과 CPU 비전 인코더
@@ -16,13 +16,17 @@ Seven R4 엔진으로 텍스트와 이미지 입력을 처리하고 OpenAI 호�
 Linux x86-64, RX 7900 XTX 24 GB, ROCm 10.x(HIP 및 gfx1100용 rocBLAS), Python 3.11 이상이 필요합니다.
 glibc 2.44 이상과 `GLIBCXX_3.4.32`를 지원하는 libstdc++, 디스크 여유 공간 50 GB 이상을 준비하세요.
 
-[GitHub Releases](https://github.com/thanhlove23/muse-inference_7900xtx/releases)에서 **r7(nvfp4)**의 `.whl` 파일을 빈 폴더에 내려받고, 그 폴더에서 가상환경을 활성화한 뒤 실행하세요.
+[r8(nvfp4) 릴리스](https://github.com/thanhlove23/muse-inference_7900xtx/releases/tag/r8-nvfp4)에서 휠을 받습니다. 아래 명령은 GitHub에서 바뀐 파일명의 `+`를 복원합니다. 빈 폴더에서 Python 가상환경을 활성화한 뒤 실행하세요.
 
 ```bash
-python -m pip install ./muse_inference-*.whl
+wheel=muse_inference-0.1.0rc9+rocm10.0.rdna3.r8.nvfp4-py3-none-linux_x86_64.whl
+curl -fL "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r8-nvfp4/${wheel/+/.}" -o "$wheel"
+python -m pip install "./$wheel"
 muse-inference pull glimmer
 muse-inference serve
 ```
+
+이미 같은 버전이 설치돼 있으면 설치 명령 대신 `python -m pip install --force-reinstall --no-deps "./$wheel"`을 사용하고 서버를 다시 시작하세요. 기존 NVFP4 모델은 재사용합니다.
 
 첫 `pull`이 [공식 모델](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-ExecuTorch)을 내려받아 자동 변환합니다.
 이후에는 `muse-inference serve`만 실행하세요.
@@ -31,6 +35,8 @@ muse-inference serve
 - 서버 상태는 `curl http://127.0.0.1:8080/health`로 확인할 수 있습니다.
 
 ### 벤치마크
+
+[Seven R6 수정판 실측](#r6-ko) · 아래 R4 표는 이전 버전의 기록입니다.
 
 RX 7900 XTX 한 장에서 측정한 Seven R4의 **DFlash2 K15 기본 설정** 결과입니다.
 트리 온도는 1.8, 최대 자식 수는 8, 깊이는 15입니다.
@@ -79,25 +85,28 @@ RX 7900 XTX 한 장에서 작업별로 같은 프롬프트를 엔진마다 한 �
 | 11,072 tokens (needle PASS) | 156.13 | **159.40** | +2.1% | 51.24 | **45.67** | 7.320 |
 | 43,802 tokens (needle PASS) | 133.59 | **156.89** | +17.4% | 56.36 | **45.29** | 7.158 |
 
-#### Seven R6 (`SWA WMMA` + `DoSA++`) 최신 실측 (`reasoning_effort=low`, `seed=42`)
+<a id="r6-ko"></a>
+#### Seven R6 수정판 · `cc00e0ff96`
 
-로컬 롤링 39층·초안 5층 전용 WMMA SWA 커널(`MUSE_SWA_WMMA=1`)과 32K 초과 구간 DoSA++ 희소 전역 어텐션(`MUSE_DOSA_SPARSE=1`, `top_k=256` 페이지)을 추가한 Seven R6(`1.8 / 8 / 15`) 실측입니다.
+로컬·초안층에는 SWA WMMA를 사용합니다. 물리 KV 행 수가 32,768을 넘으면 전역층이 토큰과 KV 헤드별로 보이는 페이지의 점수 상한을 계산해 최대 256개(페이지당 128행)를 선택합니다. 뒤쪽 질의가 앞쪽 토큰의 페이지 선택에 영향을 주던 문제를 수정했습니다. 희소 어텐션은 근사 방식이므로 전체 어텐션과 출력이 달라질 수 있습니다.
 
-| 작업 | 기존 INT4 (tok/s) | Seven R6 NVFP4 (tok/s) | 향상 | INT4 ms/verify | R6 ms/verify | R6 tok/verify |
+RX 7900 XTX에서 DFlash2 K15(`1.8 / 8 / 15`), `reasoning_effort=low`, `seed=42`로 각 요청을 한 번씩 실행했습니다. 샘플링 한 건만 `temperature=1.0`, `top_p=0.95`, `top_k=64`이며 나머지는 `temperature=0`입니다.
+
+| 작업 | 입력 토큰 | 캐시 재사용 | 첫 토큰(초) | 디코드(tok/s) | ms/검증 | 토큰/검증 |
 |---|---:|---:|---:|---:|---:|---:|
-| `think_c` · greedy | 82.64 | **101.10** | +22.3% | 49.17 | **38.22** | 3.879 |
-| `code` · greedy | 74.52 | **94.43** | +26.7% | 49.08 | **38.03** | 3.606 |
-| `easy JSON` · greedy | 193.65 | **316.05** | +63.2% | 48.96 | **36.67** | 11.636 |
-| `think_c` · sampled | 72.53 | **111.92** | +54.3% | 49.71 | **37.97** | 4.267 |
-| 11,072 tokens (needle PASS) | 156.13 | **193.51** | +24.0% | 51.24 | **39.19** | 7.625 |
-| 43,802 tokens (needle PASS) | 133.59 | **155.28** | +16.2% | 56.36 | **42.93** | 6.708 |
-| 65,536 tokens · DoSA++ (needle PASS) | — | **121.73** | — | — | **44.46** | 5.441 |
+| 65K independent | 65,536 | 0 | 57.75 | **113.91** | 56.02 | 6.429 |
+| think_c · greedy | 188 | 0 | 0.30 | **89.62** | 40.07 | 3.606 |
+| code · greedy | 181 | 149 | 0.15 | **91.94** | 40.20 | 3.710 |
+| easy JSON · greedy | 192 | 149 | 0.17 | **302.82** | 38.28 | 11.636 |
+| think_c · sampled | 188 | 149 | 0.17 | **100.50** | 40.27 | 4.063 |
+| 11K | 11,072 | 41 | 8.83 | **155.88** | 53.36 | 8.364 |
+| 43K | 43,802 | 10,889 | 29.06 | **144.26** | 57.62 | 8.375 |
 
-순수 cold-cache 프리필(미캐시 기준): **2K 1,256.3 tok/s**(1.61초), **11K 1,317.8 tok/s**(8.38초), **36K 1,247.6 tok/s**(28.84초), **65K(DoSA++) 1,194.5 tok/s**(54.84초, 최저 VRAM 여유 ~3.0 GiB).
+**65,536토큰 검색**에서 캐시 재사용 없이 첫 토큰까지 57.75초가 걸렸고 유효 프리필은 **1,134.9 tok/s**였습니다. 65K 요청을 먼저 실행한 뒤 짧은 생성, 11K, 43K 순으로 측정했습니다. 세 길이 모두 검색 정답을 확인했습니다.
 
 ### 감사의 글
 
-NVFP4 커널 설계에 참고한 [volta-fp4](https://github.com/DFveloper/volta-fp4)를 공개해 주신 DFveloper님과, DoSA++ 희소 전역 어텐션 및 단일 런치 WMMA SWA 아이디어에 영감을 준 [nefon](https://github.com/catonooka/nefon) 프로젝트에 감사드립니다.
+NVFP4 커널 설계에 참고한 [volta-fp4](https://github.com/DFveloper/volta-fp4)를 공개해 주신 DFveloper님과, 페이지 기반 희소 전역 어텐션 및 단일 런치 WMMA SWA 아이디어에 영감을 준 [nefon](https://github.com/catonooka/nefon) 프로젝트에 감사드립니다.
 이 프로젝트의 K-major 가중치 배치, 스케일 사전 변환, FP4 고속 복원 기법을 참고해 AMD RDNA3에 맞도록 HIP과 WMMA로 구현했습니다.
 
 [엔진과 모델 변환](docs/seven-r4.md) · [기본 설정](default_config.toml) · [Apache-2.0 라이선스](LICENSE)
@@ -109,7 +118,7 @@ Meta의 muse-inference를 기반으로 하며, 모델 가중치에는 Meta의 �
 ## English
 
 This NVFP4-only release runs Meta Muse Glimmer 1.5 30B on the **Radeon RX 7900 XTX**.
-The Seven R4 engine accepts text and images through an OpenAI-compatible API.
+The updated Seven R6 engine (`cc00e0ff96`) accepts text and images through an OpenAI-compatible API.
 
 - RDNA3 HIP kernels with a K-major weight layout and WMMA operations
 - DFlash2 K15 speculative decoding and a CPU vision encoder
@@ -121,14 +130,17 @@ The Seven R4 engine accepts text and images through an OpenAI-compatible API.
 - **System** — Linux x86-64, glibc 2.44 or later, and libstdc++ with `GLIBCXX_3.4.32` support
 - **Runtime** — Python 3.11 or later and ROCm 10.x with HIP and rocBLAS for gfx1100
 
-Download the **r7(nvfp4)** `.whl` file from [GitHub Releases](https://github.com/thanhlove23/muse-inference_7900xtx/releases) into an empty directory.
-Open a terminal in that directory, activate a Python virtual environment, and run the following commands.
+Activate a Python virtual environment in an empty directory. The commands below download the [r8(nvfp4) wheel](https://github.com/thanhlove23/muse-inference_7900xtx/releases/tag/r8-nvfp4) and restore the `+` in its filename for pip.
 
 ```bash
-python -m pip install ./muse_inference-*.whl
+wheel=muse_inference-0.1.0rc9+rocm10.0.rdna3.r8.nvfp4-py3-none-linux_x86_64.whl
+curl -fL "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r8-nvfp4/${wheel/+/.}" -o "$wheel"
+python -m pip install "./$wheel"
 muse-inference pull glimmer
 muse-inference serve
 ```
+
+If you already have this version, replace the install command with `python -m pip install --force-reinstall --no-deps "./$wheel"` and restart the server. Existing NVFP4 weights are reused.
 
 The first `pull` downloads the [official model](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-ExecuTorch) and converts it automatically.
 On subsequent starts, run only `muse-inference serve`.
@@ -138,6 +150,8 @@ On subsequent starts, run only `muse-inference serve`.
 - **Health check** — `curl http://127.0.0.1:8080/health`
 
 ### Benchmarks
+
+[Updated Seven R6 results](#r6-en) · The R4 tables below are historical.
 
 These results were measured on a single RX 7900 XTX using Seven R4 with the **default DFlash2 K15 settings**.
 The draft tree used a temperature of 1.8, up to 8 children per node, and a depth of 15.
@@ -188,25 +202,28 @@ INT4 is included here only as a benchmark baseline.
 | 11,072 tokens (needle PASS) | 156.13 | **159.40** | +2.1% | 51.24 | **45.67** | 7.320 |
 | 43,802 tokens (needle PASS) | 133.59 | **156.89** | +17.4% | 56.36 | **45.29** | 7.158 |
 
-#### Latest Seven R6 (`SWA WMMA` + `DoSA++`) results (`reasoning_effort=low`, `seed=42`)
+<a id="r6-en"></a>
+#### Updated Seven R6 · `cc00e0ff96`
 
-Seven R6 (`1.8 / 8 / 15`) adds dedicated RDNA3 WMMA kernels for the 39 local rolling SWA layers and 5 draft layers (`MUSE_SWA_WMMA=1`), plus DoSA++ sparse global attention (`MUSE_DOSA_SPARSE=1`, `top_k=256` pages) above 32K context.
+Local and draft layers use SWA WMMA. Above 32,768 physical KV rows, global attention ranks visible pages by score bounds per token and KV head, keeping up to 256 pages of 128 rows each. The fix prevents later queries from influencing earlier tokens’ page selection. Sparse attention is approximate and can change outputs relative to full attention.
 
-| Task | INT4 baseline (tok/s) | Seven R6 NVFP4 (tok/s) | Speedup | INT4 ms/verify | R6 ms/verify | R6 tok/verify |
+Each request ran once on an RX 7900 XTX with DFlash2 K15 (`1.8 / 8 / 15`), `reasoning_effort=low` and `seed=42`. The sampled row used `temperature=1.0`, `top_p=0.95` and `top_k=64`. All other requests used `temperature=0`.
+
+| Task | Input tokens | Cached tokens | First token (s) | Decode (tok/s) | ms/verify | Tokens/verify |
 |---|---:|---:|---:|---:|---:|---:|
-| `think_c` · greedy | 82.64 | **101.10** | +22.3% | 49.17 | **38.22** | 3.879 |
-| `code` · greedy | 74.52 | **94.43** | +26.7% | 49.08 | **38.03** | 3.606 |
-| `easy JSON` · greedy | 193.65 | **316.05** | +63.2% | 48.96 | **36.67** | 11.636 |
-| `think_c` · sampled | 72.53 | **111.92** | +54.3% | 49.71 | **37.97** | 4.267 |
-| 11,072 tokens (needle PASS) | 156.13 | **193.51** | +24.0% | 51.24 | **39.19** | 7.625 |
-| 43,802 tokens (needle PASS) | 133.59 | **155.28** | +16.2% | 56.36 | **42.93** | 6.708 |
-| 65,536 tokens · DoSA++ (needle PASS) | — | **121.73** | — | — | **44.46** | 5.441 |
+| 65K independent | 65,536 | 0 | 57.75 | **113.91** | 56.02 | 6.429 |
+| think_c · greedy | 188 | 0 | 0.30 | **89.62** | 40.07 | 3.606 |
+| code · greedy | 181 | 149 | 0.15 | **91.94** | 40.20 | 3.710 |
+| easy JSON · greedy | 192 | 149 | 0.17 | **302.82** | 38.28 | 11.636 |
+| think_c · sampled | 188 | 149 | 0.17 | **100.50** | 40.27 | 4.063 |
+| 11K | 11,072 | 41 | 8.83 | **155.88** | 53.36 | 8.364 |
+| 43K | 43,802 | 10,889 | 29.06 | **144.26** | 57.62 | 8.375 |
 
-Cold-cache prefill throughput (uncached): **2K 1,256.3 tok/s** (1.61s), **11K 1,317.8 tok/s** (8.38s), **36K 1,247.6 tok/s** (28.84s), and **65K (DoSA++) 1,194.5 tok/s** (54.84s, ~3.0 GiB minimum free VRAM).
+**65,536-token retrieval** took 57.75 seconds to first token with no prefix reuse, or **1,134.9 tok/s** effective prefill. We ran the 65K requests first, followed by short generation, 11K and 43K. Retrieval passed at all three lengths.
 
 ### Acknowledgements
 
-We thank DFveloper for sharing [volta-fp4](https://github.com/DFveloper/volta-fp4), which informed our NVFP4 kernel design, and the [nefon](https://github.com/catonooka/nefon) project for inspiring our DoSA++ sparse global attention and single-launch WMMA SWA design.
+We thank DFveloper for sharing [volta-fp4](https://github.com/DFveloper/volta-fp4), which informed our NVFP4 kernel design, and the [nefon](https://github.com/catonooka/nefon) project for inspiring our page-based sparse global attention and single-launch WMMA SWA design.
 We adapted the project's K-major weight layout, scale preprocessing, and fast FP4 decoding techniques for AMD RDNA3 using HIP and WMMA.
 
 [Engine and model conversion (Korean)](docs/seven-r4.md) · [Default configuration](default_config.toml) · [Apache 2.0 license](LICENSE)

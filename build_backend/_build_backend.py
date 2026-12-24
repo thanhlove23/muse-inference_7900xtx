@@ -1,7 +1,7 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Package the Seven R4 NVFP4 distribution on Linux x86-64."""
+"""Package the Seven R6 NVFP4 distribution on Linux x86-64."""
 
 import os
 import platform
@@ -20,7 +20,7 @@ from setuptools.build_meta import (  # noqa: F401
 def _require_seven():
     if (platform.system() != "Linux" or platform.machine() != "x86_64"
             or os.environ.get("MUSE_INFERENCE_NATIVE_BACKEND", "rocm") != "rocm"):
-        raise RuntimeError("r7(nvfp4) supports only Linux x86-64 and ROCm on gfx1100.")
+        raise RuntimeError("r8(nvfp4) supports only Linux x86-64 and ROCm on gfx1100.")
 
 
 def get_requires_for_build_wheel(config_settings=None):

@@ -1,8 +1,8 @@
-# Releasing muse-inference · r7(nvfp4)
+# Releasing muse-inference · r8(nvfp4)
 
-This release uses a manual GitHub release with tag `r7-nvfp4` and title
-`r7(nvfp4)`. The upstream multi-platform workflows in this checkout do
-not build the Seven R4 release. Do not use a `v*` tag for this procedure.
+This release uses a manual GitHub release with tag `r8-nvfp4` and title
+`r8(nvfp4)`. The upstream multi-platform workflows in this checkout do
+not build the Seven R6 release. Do not use a `v*` tag for this procedure.
 
 Build the Linux x86-64 wheel from a clean checkout with `python -m build --wheel`.
 Run `python packaging/check_wheel.py --install dist/*.whl` and install the
@@ -13,7 +13,7 @@ Keep `dflash2.ptn` next to the converted model.
 
 Attach the tested wheel, the source ZIP from the same commit and
 `SHA256SUMS`. Verify all three assets before publishing. Model weights
-are downloaded separately by the CLI. See [Seven R4](../docs/seven-r4.md).
+are downloaded separately by the CLI. See [Seven R6](../docs/seven-r4.md).
 
 ---
 

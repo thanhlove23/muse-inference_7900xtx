@@ -176,19 +176,22 @@ def check_wheel(wheel: Path) -> None:
         ):
             if not archive.getinfo(f"{package}/{name}").file_size:
                 raise ValueError(f"Empty wheel resource: {name}")
-        if local and local.endswith(".r7.nvfp4"):
+        if local and local.endswith((".r7.nvfp4", ".r8.nvfp4")):
             prefix = f"{package}/_native/"
             with zipfile.ZipFile(ROOT / "packaging/seven-gfx1100.zip") as payload:
                 files = [name[len(prefix):] for name in archive.namelist() if name.startswith(prefix)]
                 if sorted(files) != sorted(payload.namelist()) or any(
                     archive.read(prefix + name) != payload.read(name) for name in files
                 ):
-                    raise ValueError("The native wheel files differ from the Seven R4 payload")
+                    raise ValueError("The native wheel files differ from the Seven payload")
             if archive.read(f"{package}/models.yaml") != (ROOT / "models.yaml").read_bytes():
                 raise ValueError("The packaged Seven catalog differs from the release catalog")
+            profile = "seven/environment.json"
+            if archive.read(f"{package}/{profile}") != (ROOT / "python/src/muse_inference" / profile).read_bytes():
+                raise ValueError("The packaged Seven profile differs from the release profile")
             for asset in ("_native/libmuse_nv4_connected.so", "seven/target.ptg", "seven/environment.json"):
                 if not archive.getinfo(f"{package}/{asset}").file_size:
-                    raise ValueError(f"Missing Seven R4 payload: {asset}")
+                    raise ValueError(f"Missing Seven payload: {asset}")
         provenance = json.loads(archive.read(f"{package}/_vendor/provenance.json"))
         if (
             not re.fullmatch(r"[0-9a-f]{40}", provenance["revision"])
