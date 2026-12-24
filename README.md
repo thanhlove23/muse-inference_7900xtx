@@ -79,9 +79,25 @@ RX 7900 XTX 한 장에서 작업별로 같은 프롬프트를 엔진마다 한 �
 | 11,072 tokens (needle PASS) | 156.13 | **159.40** | +2.1% | 51.24 | **45.67** | 7.320 |
 | 43,802 tokens (needle PASS) | 133.59 | **156.89** | +17.4% | 56.36 | **45.29** | 7.158 |
 
+#### Seven R6 (`SWA WMMA` + `DoSA++`) 최신 실측 (`reasoning_effort=low`, `seed=42`)
+
+로컬 롤링 39층·초안 5층 전용 WMMA SWA 커널(`MUSE_SWA_WMMA=1`)과 32K 초과 구간 DoSA++ 희소 전역 어텐션(`MUSE_DOSA_SPARSE=1`, `top_k=256` 페이지)을 추가한 Seven R6(`1.8 / 8 / 15`) 실측입니다.
+
+| 작업 | 기존 INT4 (tok/s) | Seven R6 NVFP4 (tok/s) | 향상 | INT4 ms/verify | R6 ms/verify | R6 tok/verify |
+|---|---:|---:|---:|---:|---:|---:|
+| `think_c` · greedy | 82.64 | **101.10** | +22.3% | 49.17 | **38.22** | 3.879 |
+| `code` · greedy | 74.52 | **94.43** | +26.7% | 49.08 | **38.03** | 3.606 |
+| `easy JSON` · greedy | 193.65 | **316.05** | +63.2% | 48.96 | **36.67** | 11.636 |
+| `think_c` · sampled | 72.53 | **111.92** | +54.3% | 49.71 | **37.97** | 4.267 |
+| 11,072 tokens (needle PASS) | 156.13 | **193.51** | +24.0% | 51.24 | **39.19** | 7.625 |
+| 43,802 tokens (needle PASS) | 133.59 | **155.28** | +16.2% | 56.36 | **42.93** | 6.708 |
+| 65,536 tokens · DoSA++ (needle PASS) | — | **121.73** | — | — | **44.46** | 5.441 |
+
+순수 cold-cache 프리필(미캐시 기준): **2K 1,256.3 tok/s**(1.61초), **11K 1,317.8 tok/s**(8.38초), **36K 1,247.6 tok/s**(28.84초), **65K(DoSA++) 1,194.5 tok/s**(54.84초, 최저 VRAM 여유 ~3.0 GiB).
+
 ### 감사의 글
 
-NVFP4 커널 설계에 참고한 [volta-fp4](https://github.com/DFveloper/volta-fp4)를 공개해 주신 DFveloper님께 감사드립니다.
+NVFP4 커널 설계에 참고한 [volta-fp4](https://github.com/DFveloper/volta-fp4)를 공개해 주신 DFveloper님과, DoSA++ 희소 전역 어텐션 및 단일 런치 WMMA SWA 아이디어에 영감을 준 [nefon](https://github.com/catonooka/nefon) 프로젝트에 감사드립니다.
 이 프로젝트의 K-major 가중치 배치, 스케일 사전 변환, FP4 고속 복원 기법을 참고해 AMD RDNA3에 맞도록 HIP과 WMMA로 구현했습니다.
 
 [엔진과 모델 변환](docs/seven-r4.md) · [기본 설정](default_config.toml) · [Apache-2.0 라이선스](LICENSE)
@@ -172,9 +188,25 @@ INT4 is included here only as a benchmark baseline.
 | 11,072 tokens (needle PASS) | 156.13 | **159.40** | +2.1% | 51.24 | **45.67** | 7.320 |
 | 43,802 tokens (needle PASS) | 133.59 | **156.89** | +17.4% | 56.36 | **45.29** | 7.158 |
 
+#### Latest Seven R6 (`SWA WMMA` + `DoSA++`) results (`reasoning_effort=low`, `seed=42`)
+
+Seven R6 (`1.8 / 8 / 15`) adds dedicated RDNA3 WMMA kernels for the 39 local rolling SWA layers and 5 draft layers (`MUSE_SWA_WMMA=1`), plus DoSA++ sparse global attention (`MUSE_DOSA_SPARSE=1`, `top_k=256` pages) above 32K context.
+
+| Task | INT4 baseline (tok/s) | Seven R6 NVFP4 (tok/s) | Speedup | INT4 ms/verify | R6 ms/verify | R6 tok/verify |
+|---|---:|---:|---:|---:|---:|---:|
+| `think_c` · greedy | 82.64 | **101.10** | +22.3% | 49.17 | **38.22** | 3.879 |
+| `code` · greedy | 74.52 | **94.43** | +26.7% | 49.08 | **38.03** | 3.606 |
+| `easy JSON` · greedy | 193.65 | **316.05** | +63.2% | 48.96 | **36.67** | 11.636 |
+| `think_c` · sampled | 72.53 | **111.92** | +54.3% | 49.71 | **37.97** | 4.267 |
+| 11,072 tokens (needle PASS) | 156.13 | **193.51** | +24.0% | 51.24 | **39.19** | 7.625 |
+| 43,802 tokens (needle PASS) | 133.59 | **155.28** | +16.2% | 56.36 | **42.93** | 6.708 |
+| 65,536 tokens · DoSA++ (needle PASS) | — | **121.73** | — | — | **44.46** | 5.441 |
+
+Cold-cache prefill throughput (uncached): **2K 1,256.3 tok/s** (1.61s), **11K 1,317.8 tok/s** (8.38s), **36K 1,247.6 tok/s** (28.84s), and **65K (DoSA++) 1,194.5 tok/s** (54.84s, ~3.0 GiB minimum free VRAM).
+
 ### Acknowledgements
 
-We thank DFveloper for sharing [volta-fp4](https://github.com/DFveloper/volta-fp4), which informed our NVFP4 kernel design.
+We thank DFveloper for sharing [volta-fp4](https://github.com/DFveloper/volta-fp4), which informed our NVFP4 kernel design, and the [nefon](https://github.com/catonooka/nefon) project for inspiring our DoSA++ sparse global attention and single-launch WMMA SWA design.
 We adapted the project's K-major weight layout, scale preprocessing, and fast FP4 decoding techniques for AMD RDNA3 using HIP and WMMA.
 
 [Engine and model conversion (Korean)](docs/seven-r4.md) · [Default configuration](default_config.toml) · [Apache 2.0 license](LICENSE)
