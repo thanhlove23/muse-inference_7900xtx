@@ -50,13 +50,12 @@ RX 7900 XTX 한 장에서 측정한 Seven R4의 **DFlash2 K15 기본 설정** �
 
 #### 캐시 재사용 없는 프리필 성능
 
-36,011토큰 검색에서 Seven R4는 이전 NVFP4 엔진(`id15`)보다 **2.04배** 빠르게 입력을 처리했습니다. 첫 토큰까지 걸린 시간은 **60.41초에서 29.66초로 30.75초 단축**됐습니다.
+| 작업 | 기존 INT4 (tok/s) | Seven R4 NVFP4 (tok/s) | INT4 대비 |
+|---|---:|---:|---:|
+| 한국어 장문 · 2,048토큰 | 1,096.3 | **1,192.8** | +8.8% |
+| 장문 검색 · 36,011토큰 | 1,295.9 | **1,214.3** | −6.3% |
 
-| 작업 | 이전 NVFP4 (tok/s) | Seven R4 (tok/s) | 이전 NVFP4 대비 | 기존 INT4 (tok/s) | INT4 대비 |
-|---|---:|---:|---:|---:|---:|
-| 한국어 장문 · 2,048토큰 | 976.4 | **1,192.8** | +22.2% | 1,096.3 | +8.8% |
-| 장문 검색 · 36,011토큰 | 596.1 | **1,214.3** | +103.7% | 1,295.9 | −6.3% |
-
+Seven R4에서 첫 토큰까지 걸린 시간은 한국어 장문 **1.72초**, 장문 검색 **29.66초**였습니다.
 유효 프리필 처리량은 입력 토큰 수를 HTTP 요청부터 첫 추론 또는 답변 토큰을 받을 때까지 걸린 시간으로 나눈 값입니다.
 RX 7900 XTX 한 장에서 작업별로 같은 프롬프트를 엔진마다 한 번씩 측정했습니다. 이 비교에서 Seven R4의 최대 자식 수는 12였습니다(배포 기본값 8).
 
@@ -142,13 +141,12 @@ Both `xhigh` requests reached the output limit, with reasoning accounting for at
 
 #### Prefill performance without cache reuse
 
-On the 36,011-token retrieval task, Seven R4 delivered **2.04× the prefill throughput** of the earlier NVFP4 engine (`id15`). Time to first token **fell by 30.75 seconds**, from **60.41 to 29.66 seconds**.
+| Task | INT4 baseline (tok/s) | Seven R4 NVFP4 (tok/s) | vs. INT4 |
+|---|---:|---:|---:|
+| Long-form Korean · 2,048 tokens | 1,096.3 | **1,192.8** | +8.8% |
+| Retrieval · 36,011 tokens | 1,295.9 | **1,214.3** | −6.3% |
 
-| Task | Earlier NVFP4 (tok/s) | Seven R4 (tok/s) | vs. earlier NVFP4 | INT4 baseline (tok/s) | vs. INT4 |
-|---|---:|---:|---:|---:|---:|
-| Long-form Korean · 2,048 tokens | 976.4 | **1,192.8** | +22.2% | 1,096.3 | +8.8% |
-| Retrieval · 36,011 tokens | 596.1 | **1,214.3** | +103.7% | 1,295.9 | −6.3% |
-
+Seven R4 delivered the first token in **1.72 seconds** for the Korean prompt and **29.66 seconds** for retrieval.
 Effective prefill throughput is the input token count divided by the time from sending the HTTP request to receiving the first reasoning or answer token.
 Each engine ran the same prompt once per task on a single RX 7900 XTX. Seven R4 used up to 12 children per node in this comparison. The release default is 8.
 
