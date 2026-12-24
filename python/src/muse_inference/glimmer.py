@@ -580,6 +580,19 @@ def gpu_architectures() -> set[str]:
 ROCBLAS_KERNEL_SUFFIXES = (".co", ".dat", ".hsaco", ".yaml")
 
 
+def check_seven_gpu(*, downloading: bool = False) -> None:
+    """Reject known mismatches. Containers without KFD still get the worker's device probe."""
+    visible = gpu_architectures()
+    if not visible or visible == {"gfx1100"}:
+        return
+    if downloading and "gfx1100" in visible:
+        return
+    raise ValueError(
+        f"Seven R4 requires gfx1100 (RX 7900 XTX). Visible GPU architectures: {', '.join(sorted(visible))}. "
+        "Use ROCR_VISIBLE_DEVICES to select a gfx1100 GPU."
+    )
+
+
 def has_rocblas_kernels(directory: Path, architecture: str) -> bool:
     """Whether rocBLAS has GPU kernel files for an architecture, in a per-arch folder or by file name.
 
@@ -741,9 +754,66 @@ def native_rocm_worker_environment(settings: Settings, base_env: dict[str, str] 
     return env
 
 
+def is_seven_model(model: Path) -> bool:
+    import zipfile
+
+    if model.suffix != ".ptn":
+        return False
+    try:
+        with zipfile.ZipFile(model) as archive:
+            graph = Path(__file__).with_name("seven") / "target.ptg"
+            return (
+                archive.getinfo("nvfp4-contract.json").file_size > 0
+                and archive.getinfo("program.safetensors").file_size == 17_606_473_340
+                and archive.getinfo("program.ptg").file_size == graph.stat().st_size
+                and archive.read("program.ptg") == graph.read_bytes()
+            )
+    except (KeyError, OSError, zipfile.BadZipFile):
+        return False
+
+
+def require_seven_model(model: Path) -> None:
+    from .resources import seven_only
+
+    if seven_only() and not is_seven_model(model):
+        raise ValueError("Only Seven R4 NVFP4 is supported. Run muse-inference pull glimmer.")
+
+
+@contextlib.contextmanager
+def serving_environment(model: Path):
+    """Scope Seven settings to this server, including its native child processes."""
+    require_seven_model(model)
+    if not is_seven_model(model):
+        yield
+        return
+    profile = json.loads(Path(__file__).with_name("seven").joinpath("environment.json").read_text())
+    profile["MUSE_W3_VD_HIP_PATH"] = str(native_dir() / "libggml-hip.so")
+    previous = {key: os.environ.get(key) for key in profile}
+    try:
+        os.environ.update(profile)
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
 def build_app(model: Path, settings: Settings, *, api_dialect: str, evict_idle_sessions: bool):
     from ._vendor.glimmer import serve_batching as serving
 
+    require_seven_model(model)
+    if is_seven_model(model):
+        if installed_backend() != "rocm" or settings.native_device == "cpu":
+            raise ValueError("Seven R4 requires ROCm and a gfx1100 GPU")
+        check_seven_gpu()
+        if settings.concurrency != 1 or settings.native_kv_storage != "fp16":
+            raise ValueError("Seven R4 requires concurrency 1 and native FP16 KV storage")
+        if not (native_dir() / "libmuse_nv4_connected.so").is_file():
+            raise ValueError("Seven R4 engine missing. Reinstall the RDNA3 package.")
+        settings = settings.model_copy(update={"native_device": "gpu"})
+        print("Seven R4: NVFP4 / gfx1100 / global NVFP4 KV / rolling FP16", file=sys.stderr)
     if model.suffix == ".ptn" and not native_serving_supported():
         raise ValueError("This installation cannot serve .ptn models: its worker lacks ExecuTorch's native backend.")
     if model.suffix == ".ptn" and platform.system() == "Linux":

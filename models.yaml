@@ -3,10 +3,9 @@
 
 # Aliases point directly to canonical model names.
 glimmer: glimmer_1_5
-"1.0": glimmer_1_0
 "1.5": glimmer_1_5
 
-# Resolve the official release branch when fetching; verify the files from that snapshot together.
+# r7(nvfp4) uses one pinned Seven R4 model, with optional CPU vision.
 glimmer_1_5:
   serving:
     tokenizer: tokenizers/glimmer_1_5
@@ -14,60 +13,15 @@ glimmer_1_5:
     tool_parser: atem
     reasoning_efforts: [low, medium, high, xhigh]
   backends:
-    cuda:
-      platform: linux-x86_64
-      default_variant: cuda-int4-text
-      variants:
-        cuda-int4-text:
-          # The merged program includes a compute_80 PTX fallback.
-          min_sm: 80
-          repo_id: &glimmer_1_5_repo meta-models/Muse-Glimmer-1.5-30B-ExecuTorch
-          revision: main
-          directory: cuda-int4-text
-          files: [model.pte, aoti_cuda_blob.ptd]
-          dflash: true
-          dflash_n_draft: 15
-          # The draft needs one 16-token block beyond the session context.
-          context: 1048560
-        cuda-int4-text-vision:
-          min_sm: 80
-          repo_id: *glimmer_1_5_repo
-          revision: main
-          directory: cuda-int4-text-vision
-          files: [model.pte, aoti_cuda_blob.ptd, pos_embed.bin]
-          dflash: true
-          dflash_n_draft: 15
-          context: 1048560
-        cuda-nvfp4-text:
-          prefer_from_sm: 120
-          # The pinned CUDA delegates have SM120 kernels and no PTX fallback.
-          min_sm: 120
-          max_sm: 120
-          repo_id: *glimmer_1_5_repo
-          revision: main
-          directory: cuda-nvfp4-text
-          files: [model.pte, aoti_cuda_blob.ptd]
-          dflash: true
-          dflash_n_draft: 15
-          context: 876544
-        cuda-nvfp4-text-vision:
-          min_sm: 120
-          max_sm: 120
-          repo_id: *glimmer_1_5_repo
-          revision: main
-          directory: cuda-nvfp4-text-vision
-          files: [model.pte, aoti_cuda_blob.ptd, pos_embed.bin]
-          dflash: true
-          dflash_n_draft: 15
-          context: 876544
     native:
       platform: linux-x86_64
-      default_variant: native-int4
+      default_variant: native-nvfp4
       variants:
-        native-int4:
-          repo_id: *glimmer_1_5_repo
-          revision: main
-          directory: native-int4
+        # Virtual native export assembled locally from official, pinned Hub inputs.
+        native-nvfp4: &seven
+          repo_id: meta-models/Muse-Glimmer-1.5-30B-ExecuTorch
+          revision: e290bb1556dce9ffc4d90b19ee819ea3b5ad89f9
+          directory: native-nvfp4-r4
           files: [model.ptn, dflash2.ptn, vision/vision.ptn]
           vision: vision/vision.ptn
           dflash: true
@@ -75,174 +29,14 @@ glimmer_1_5:
           dflash_draft: dflash2.ptn
           native_kv_storage: fp16
           context: 262144
-        native-int4-text:
-          repo_id: *glimmer_1_5_repo
-          revision: main
-          directory: native-int4
+          sha256:
+            model.ptn: &seven_model 3d4f41d57238119040d6deaf4b1ad213ee283f1a6a6ad0e2b65e35a6f4e3ae98
+            dflash2.ptn: &seven_draft 8d5d526a1c00a1b70f44f183a4bf4c1ae0a289942076d8004d43ce3e4923675a
+            vision/vision.ptn: 552f32ff3c4a9747b8649daa8f8cd044bc26463c5910c9f381ffb010ceb4c799
+        native-nvfp4-text:
+          <<: *seven
           files: [model.ptn, dflash2.ptn]
-          dflash: true
-          dflash_n_draft: 15
-          dflash_draft: dflash2.ptn
-          native_kv_storage: fp16
-          context: 262144
-    metal:
-      platform: darwin-arm64
-      default_variant: metal-int4-text
-      variants:
-        metal-int4-text:
-          repo_id: *glimmer_1_5_repo
-          revision: main
-          directory: metal-int4-text
-          files: [model.pte]
-          dflash: true
-        metal-int4-text-vision:
-          repo_id: *glimmer_1_5_repo
-          revision: main
-          directory: metal-int4-text-vision
-          files: [model.pte, pos_embed.bin]
-          dflash: true
-
-# The Glimmer 1.0 API ID is retained for existing OpenAI-compatible clients.
-# Variant names match checkpoint folders.
-# Each backend selects its recommended variant for one platform.
-# Platform identifiers are <system>-<machine>, lowercase, from Python's platform module.
-# dflash and optional context set serving defaults after pull.
-# files lists the complete export relative to directory, enabling offline reuse.
-glimmer_1_0:
-  serving:
-    model_id: muse-glimmer-30B
-    tokenizer: tokenizers/glimmer_1_0
-    worker: muse_glimmer_batching_worker
-    tool_parser: atem
-    reasoning_efforts: [low, medium, high]
-  backends:
-    cuda:
-      platform: linux-x86_64
-      default_variant: muse-glimmer-k-quant-17G-131056-text-image-dflash2-cuda
-      variants:
-        muse-glimmer-k-quant-17G-131056-text-image-dflash2-cuda:
-          repo_id: SocialLocalMobile/Muse-Glimmer-30B-ExecuTorch-PTE
-          revision: e3435c6b16020247c7b49f40527392b3667851e8
-          directory: muse-glimmer-k-quant-17G-131056-text-image-dflash2-cuda
-          files: [muse-glimmer-k-quant-17G-131056-text-image-dflash2-cuda.pte, aoti_cuda_blob.ptd, pos_embed.bin]
-          dflash: true
-          context: 131056
-        muse-glimmer-k-quant-17G-131056-text-dflash2-cuda:
-          repo_id: SocialLocalMobile/Muse-Glimmer-30B-ExecuTorch-PTE
-          revision: 59b51f6dac8f13920ef8fef494210dc1da2339bc
-          directory: muse-glimmer-k-quant-17G-131056-text-dflash2-cuda
-          files: [muse-glimmer-k-quant-17G-131056-text-dflash2-cuda.pte, aoti_cuda_blob.ptd]
-          dflash: true
-          context: 131056
-        muse-glimmer-k-quant-dynamic-131056-text-dflash2-cuda:
-          repo_id: SocialLocalMobile/Muse-Glimmer-30B-ExecuTorch-PTE
-          revision: 59b51f6dac8f13920ef8fef494210dc1da2339bc
-          directory: muse-glimmer-k-quant-dynamic-131056-text-dflash2-cuda
-          files: [muse-glimmer-k-quant-dynamic-131056-text-dflash2-cuda.pte, aoti_cuda_blob.ptd]
-          dflash: true
-          context: 131056
-        muse-glimmer-k-quant-17G-128K-text-solo-cuda:
-          repo_id: SocialLocalMobile/Muse-Glimmer-30B-ExecuTorch-PTE
-          revision: 59b51f6dac8f13920ef8fef494210dc1da2339bc
-          directory: muse-glimmer-k-quant-17G-128K-text-solo-cuda
-          files: [muse-glimmer-k-quant-17G-128K-text-solo-cuda.pte, aoti_cuda_blob.ptd]
-          dflash: false
-        muse-glimmer-k-quant-dynamic-128K-text-solo-cuda:
-          repo_id: SocialLocalMobile/Muse-Glimmer-30B-ExecuTorch-PTE
-          revision: 59b51f6dac8f13920ef8fef494210dc1da2339bc
-          directory: muse-glimmer-k-quant-dynamic-128K-text-solo-cuda
-          files: [muse-glimmer-k-quant-dynamic-128K-text-solo-cuda.pte, aoti_cuda_blob.ptd]
-          dflash: false
-    native:
-      platform: linux-x86_64
-      default_variant: muse-glimmer-k-quant-17G-128K-native
-      variants:
-        # One upload holds the base, its vision package and both drafts; each variant
-        # fetches and serves with its own draft.
-        muse-glimmer-k-quant-17G-128K-native:
-          repo_id: &glimmer_1_0_ptn_repo executorch-test/Muse-Glimmer-30B-ExecuTorch-PTN
-          revision: &glimmer_1_0_ptn_revision "104154e8079880ed0cdfadf0f7e959eb813c202d"
-          directory: muse-glimmer-k-quant-17G-128K-native
-          files: [muse-glimmer-k-quant-17G-128K-native.ptn, vision.ptn, dflash.ptn]
+          vision: null
           sha256:
-            muse-glimmer-k-quant-17G-128K-native.ptn: 1281f2dfaa462b36f56cbf1c63095e56c67c2cf8e75028c6b22a239d6ac6972f
-            vision.ptn: 35cb31082cf289150d32fe6e567a4645e24a1b33cc02c00d3e22569620b8b540
-            dflash.ptn: 388d08cd2e0cb0784e5c16db9bf5e3d651f42c01417f3922e728ac1b53bf36b2
-          vision: vision.ptn
-          dflash: true
-          dflash_n_draft: 7
-          dflash_draft: dflash.ptn
-        muse-glimmer-k-quant-17G-128K-native-dflash2:
-          repo_id: *glimmer_1_0_ptn_repo
-          revision: *glimmer_1_0_ptn_revision
-          directory: muse-glimmer-k-quant-17G-128K-native
-          files: [muse-glimmer-k-quant-17G-128K-native.ptn, vision.ptn, dflash2.ptn]
-          sha256:
-            muse-glimmer-k-quant-17G-128K-native.ptn: 1281f2dfaa462b36f56cbf1c63095e56c67c2cf8e75028c6b22a239d6ac6972f
-            vision.ptn: 35cb31082cf289150d32fe6e567a4645e24a1b33cc02c00d3e22569620b8b540
-            dflash2.ptn: b48a7b37c032d1c4f839afeaa10ea4cbe3853209ddcc9e93e51e502e0b765304
-          vision: vision.ptn
-          dflash: true
-          dflash_n_draft: 7
-          dflash_draft: dflash2.ptn
-        # Plain decoding, for high concurrency where DFlash costs more than it saves.
-        muse-glimmer-k-quant-17G-128K-native-plain:
-          repo_id: *glimmer_1_0_ptn_repo
-          revision: *glimmer_1_0_ptn_revision
-          directory: muse-glimmer-k-quant-17G-128K-native
-          files: [muse-glimmer-k-quant-17G-128K-native.ptn, vision.ptn]
-          sha256:
-            muse-glimmer-k-quant-17G-128K-native.ptn: 1281f2dfaa462b36f56cbf1c63095e56c67c2cf8e75028c6b22a239d6ac6972f
-            vision.ptn: 35cb31082cf289150d32fe6e567a4645e24a1b33cc02c00d3e22569620b8b540
-          vision: vision.ptn
-          dflash: false
-    metal:
-      platform: darwin-arm64
-      default_variant: muse-glimmer-k-quant-17G-128K-text-image-dflash2-metal
-      variants:
-        muse-glimmer-k-quant-17G-128K-text-image-dflash2-metal:
-          repo_id: SocialLocalMobile/Muse-Glimmer-30B-ExecuTorch-PTE
-          revision: "37f0a49f5ad5b45b666af766d5f58b03a1df9c63"
-          directory: muse-glimmer-k-quant-17G-128K-text-image-dflash2-metal
-          files: [muse-glimmer-k-quant-17G-128K-text-image-dflash2-metal.pte, pos_embed.bin]
-          dflash: true
-        muse-glimmer-k-quant-dynamic-128K-text-image-dflash2-metal:
-          repo_id: SocialLocalMobile/Muse-Glimmer-30B-ExecuTorch-PTE
-          revision: "37f0a49f5ad5b45b666af766d5f58b03a1df9c63"
-          directory: muse-glimmer-k-quant-dynamic-128K-text-image-dflash2-metal
-          files: [muse-glimmer-k-quant-dynamic-128K-text-image-dflash2-metal.pte, pos_embed.bin]
-          dflash: true
-        muse-glimmer-k-quant-17G-128K-text-dflash2-metal:
-          repo_id: SocialLocalMobile/Muse-Glimmer-30B-ExecuTorch-PTE
-          revision: a909ed87b85de972442b62a46e3d88631c00449d
-          directory: muse-glimmer-k-quant-17G-128K-text-dflash2-metal
-          files: [muse-glimmer-k-quant-17G-128K-text-dflash2-metal.pte]
-          dflash: true
-        muse-glimmer-k-quant-17G-128K-text-dflash-metal:
-          repo_id: SocialLocalMobile/Muse-Glimmer-30B-ExecuTorch-PTE
-          revision: a909ed87b85de972442b62a46e3d88631c00449d
-          directory: muse-glimmer-k-quant-17G-128K-text-dflash-metal
-          files: [muse-glimmer-k-quant-17G-128K-text-dflash-metal.pte]
-          dflash: true
-        muse-glimmer-k-quant-17G-128K-text-solo-metal:
-          repo_id: SocialLocalMobile/Muse-Glimmer-30B-ExecuTorch-PTE
-          revision: a909ed87b85de972442b62a46e3d88631c00449d
-          directory: muse-glimmer-k-quant-17G-128K-text-solo-metal
-          files: [muse-glimmer-k-quant-17G-128K-text-solo-metal.pte]
-        muse-glimmer-k-quant-dynamic-128K-text-dflash2-metal:
-          repo_id: SocialLocalMobile/Muse-Glimmer-30B-ExecuTorch-PTE
-          revision: a909ed87b85de972442b62a46e3d88631c00449d
-          directory: muse-glimmer-k-quant-dynamic-128K-text-dflash2-metal
-          files: [muse-glimmer-k-quant-dynamic-128K-text-dflash2-metal.pte]
-          dflash: true
-        muse-glimmer-k-quant-dynamic-128K-text-dflash-metal:
-          repo_id: SocialLocalMobile/Muse-Glimmer-30B-ExecuTorch-PTE
-          revision: a909ed87b85de972442b62a46e3d88631c00449d
-          directory: muse-glimmer-k-quant-dynamic-128K-text-dflash-metal
-          files: [muse-glimmer-k-quant-dynamic-128K-text-dflash-metal.pte]
-          dflash: true
-        muse-glimmer-k-quant-dynamic-128K-text-solo-metal:
-          repo_id: SocialLocalMobile/Muse-Glimmer-30B-ExecuTorch-PTE
-          revision: a909ed87b85de972442b62a46e3d88631c00449d
-          directory: muse-glimmer-k-quant-dynamic-128K-text-solo-metal
-          files: [muse-glimmer-k-quant-dynamic-128K-text-solo-metal.pte]
+            model.ptn: *seven_model
+            dflash2.ptn: *seven_draft

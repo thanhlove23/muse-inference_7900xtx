@@ -6,6 +6,7 @@
 import hashlib
 import importlib
 import os
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call
 
@@ -19,37 +20,22 @@ from huggingface_hub.errors import (
     RevisionNotFoundError,
 )
 from muse_inference import catalog as model_catalog
-from muse_inference import download, glimmer, runtime
+from muse_inference import download, glimmer, resources, runtime
 from muse_inference.cli import main
 
 
-@pytest.fixture
-def hub(tmp_path, monkeypatch):
+@pytest.fixture(autouse=True)
+def upstream_catalog(monkeypatch, upstream_backends):
+    """Keep upstream multi-platform regression coverage separate from the shipped catalog."""
+    monkeypatch.setattr(model_catalog, "resource_path", lambda name: Path(__file__).parent / "fixtures/upstream-models.yaml")
+
+
+@pytest.fixture(name="hub")
+def darwin_hub(hub, monkeypatch):
     monkeypatch.setattr(download.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(download.platform, "machine", lambda: "arm64")
     monkeypatch.setattr(download.platform, "mac_ver", lambda: ("26.2", (), "arm64"))
-    state = tmp_path / "data" / "default-model"
-    monkeypatch.setattr(download, "default_model_file", lambda: state)
-    snapshot = tmp_path / "cache" / "snapshots" / ("a" * 40)
-    monkeypatch.setattr(download, "snapshot_download", Mock(side_effect=LocalEntryNotFoundError("not cached")))
-    # Nothing is cached file by file either, so no test reads the real Hub cache.
-    monkeypatch.setattr(download, "try_to_load_from_cache", lambda *args, **kwargs: None)
-
-    payloads = {}
-
-    def fetch(repo_id, filename, revision, force_download=False):
-        path = snapshot / filename
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(payloads.get(filename, b"downloaded"))
-        return str(path)
-
-    api = Mock()
-    info = SimpleNamespace(sha="a" * 40, siblings=[])
-    api.model_info.return_value = info
-    monkeypatch.setattr(download, "HfApi", lambda: api)
-    fetch = Mock(side_effect=fetch)
-    monkeypatch.setattr(download, "hf_hub_download", fetch)
-    return SimpleNamespace(state=state, snapshot=snapshot, api=api, info=info, fetch=fetch, payloads=payloads)
+    return hub
 
 
 def files(hub, *names):
@@ -1094,11 +1080,10 @@ def test_pull_follows_explicit_alias_target(local_models, capsys, monkeypatch):
 @pytest.mark.parametrize(("backend", "system", "machine"), [("metal", "Darwin", "arm64"), ("cuda", "Linux", "x86_64")])
 def test_staged_glimmer_profile_survives_release_cutover(local_models, monkeypatch, capsys, backend, system, machine):
     import yaml
-    from muse_inference.resources import resource_path
 
     cache = local_models
-    path = cache.state.with_name("models.yaml")  # fixture copy only; use the actual packaged profiles
-    data = yaml.safe_load(resource_path("models.yaml").read_text())
+    path = cache.state.with_name("models.yaml")
+    data = yaml.safe_load((Path(__file__).parent / "fixtures/upstream-models.yaml").read_text())
     monkeypatch.setattr(download.platform, "system", lambda: system)
     monkeypatch.setattr(download.platform, "machine", lambda: machine)
 
@@ -1139,7 +1124,7 @@ def test_staged_glimmer_profile_survives_release_cutover(local_models, monkeypat
     chosen, settings = serve.call_args.args
     assert (chosen, settings.model_id) == (cache.vision, "glimmer_1_5")
     assert settings.reasoning_efforts == ["low", "medium", "high", "xhigh"]
-    folder = resource_path("tokenizers/glimmer_1_5")
+    folder = resources.resource_path("tokenizers/glimmer_1_5")
     options = runtime.server_options(chosen, settings)
     assert options[options.index("--tokenizer-path") + 1] == str(folder / "tokenizer.json")
     assert options[options.index("--hf-tokenizer") + 1] == str(folder)
@@ -2104,151 +2089,6 @@ local:
         hub.fetch.assert_not_called()
 
 
-@pytest.fixture
-def rocm_glimmer(monkeypatch):
-    monkeypatch.setattr(download.platform, "system", lambda: "Linux")
-    monkeypatch.setattr(download.platform, "machine", lambda: "x86_64")
-    monkeypatch.setattr(download, "installed_backend", lambda: "rocm")
-    monkeypatch.setattr(download, "cuda_sm", Mock(side_effect=AssertionError("ROCm must not probe CUDA")))
-    return download._model_source("glimmer")
-
-
-def test_rocm_glimmer_pulls_1_5_with_vision_and_dflash2(hub, publish_snapshot, rocm_glimmer, monkeypatch, capsys):
-    source = rocm_glimmer
-    assert source == download._model_source("1.5") == download._model_source("glimmer_1_5", "native-int4")
-    assert source.repo_id == "meta-models/Muse-Glimmer-1.5-30B-ExecuTorch"
-    assert source.directory == "native-int4"
-    assert source.files == ["model.ptn", "dflash2.ptn", "vision/vision.ptn"]
-    text_source = download._model_source("glimmer_1_5", "native-int4-text")
-    assert text_source.files == ["model.ptn", "dflash2.ptn"]
-    names = [f"native-int4/{name}" for name in source.files]
-    publish_snapshot(*names, "native-int4/provenance/provenance.json", "cuda-int4-text/model.pte")
-    directory = hub.snapshot / "native-int4"
-    assert main(["pull", "glimmer"]) == 0
-    assert_snapshot_pull(hub, source, names)
-    saved = download.default_model()
-    assert saved.files == source.files and saved.path == directory / "model.ptn"
-    assert saved.vision == "vision/vision.ptn" and saved.dflash_draft == "dflash2.ptn"
-    assert saved.native_kv_storage == "fp16"
-
-    hub.api.model_info.side_effect = AssertionError("must reuse the cached export offline")
-    assert main(["pull", "1.5"]) == 0
-    assert download.default_model() == saved
-    assert main(["pull", "glimmer", "--list"]) == 0
-    listing = capsys.readouterr().out
-    assert "native-int4 [recommended] [downloaded] [selected]" in listing
-    assert listing.count("[recommended]") == 1
-    serve = Mock()
-    monkeypatch.setattr(runtime, "serve", serve)
-    assert main(["serve"]) == 0
-    model, settings = serve.call_args.args
-    assert model == saved.path and settings.model_id == "glimmer_1_5"
-    assert settings.tokenizer == "tokenizers/glimmer_1_5"
-    assert settings.native_vision_ptn == str(directory / "vision/vision.ptn")
-    assert settings.dflash and settings.dflash_draft == str(directory / "dflash2.ptn")
-    assert settings.dflash_n_draft == 15
-    assert settings.native_kv_storage == "fp16" and settings.context == 262144
-    assert main(["serve", "--native-kv-storage", "fp16", "--no-dflash"]) == 0
-    assert serve.call_args.args[1].native_kv_storage == "fp16" and not serve.call_args.args[1].dflash
-
-    # `--no-vision` switches to text-only `native-int4-text`, and `--vision` switches back to `native-int4`.
-    hub.api.model_info.side_effect = None
-    assert main(["pull", "glimmer", "--no-vision"]) == 0
-    saved_t = download.default_model()
-    assert saved_t.vision is None and saved_t.context == 262144
-    assert main(["serve"]) == 0
-    assert serve.call_args.args[1].native_vision_ptn is None
-    assert main(["pull", "glimmer", "--vision"]) == 0
-    assert download.default_model().vision == "vision/vision.ptn"
-
-
-@pytest.mark.parametrize("name,damage,error", [
-    ("model.ptn", "wrong digest", "does not match the Hub SHA-256"),
-    ("dflash2.ptn", "no LFS metadata", "No Hub SHA-256"),
-    ("vision/vision.ptn", "bad bytes", "does not match the Hub SHA-256"),
-    ("vision/vision.ptn", "missing from commit", "files do not match export"),
-    ("vision/vision.ptn", "missing from snapshot", "missing"),
-])
-def test_main_rejects_a_missing_or_unverified_required_file(hub, publish_snapshot, rocm_glimmer, capsys, name, damage, error):
-    source = rocm_glimmer
-    names = [f"{source.directory}/{file}" for file in source.files]
-    publish_snapshot(*names)
-    path = f"{source.directory}/{name}"
-    entry = next(file for file in hub.info.siblings if file.rfilename == path)
-    if damage == "wrong digest":
-        entry.lfs.sha256 = hashlib.sha256(b"different upload").hexdigest()
-    elif damage == "no LFS metadata":
-        entry.lfs = None
-    elif damage == "bad bytes":
-        hub.payloads[path] = b"changed bytes under the correct blob ID"
-    elif damage == "missing from commit":
-        hub.info.siblings.remove(entry)
-    else:
-        del hub.payloads[path]
-    hub.state.parent.mkdir()
-    hub.state.write_text("/previous/model.ptn\n")
-    assert main(["pull", "1.5"]) == 1
-    assert error in capsys.readouterr().err
-    assert_snapshot_pull(hub, source, names)
-    assert hub.state.read_text() == "/previous/model.ptn\n"
-
-
-def test_main_rechecks_a_cached_companion_against_its_blob_id(hub, publish_snapshot, rocm_glimmer):
-    source = rocm_glimmer
-    names = [f"{source.directory}/{file}" for file in source.files]
-    publish_snapshot(*names)
-    download.pull("1.5")
-    hub.state.unlink()
-    vision = hub.snapshot / "native-int4/vision/vision.ptn"
-    assert vision.is_symlink() and vision.resolve().name == hashlib.sha256(vision.read_bytes()).hexdigest()
-    vision.write_bytes(b"corrupted on disk")
-    hub.api.model_info.reset_mock()
-    download.snapshot_download.reset_mock()
-
-    download.pull("1.5")  # A name or existence check alone would silently reuse the damaged companion.
-    assert_snapshot_pull(hub, source, names)
-    assert vision.read_bytes() == hub.payloads["native-int4/vision/vision.ptn"]
-
-
-@pytest.mark.parametrize("args", [[], ["1.5"]])
-def test_remove_native_glimmer_includes_nested_vision(cached_export, rocm_glimmer, monkeypatch, args):
-    cache = cached_export
-    source = rocm_glimmer
-    paths = [cache.add(f"native-int4/{name}", name.split("/")[-1])[0] for name in source.files]
-    other, _ = cache.add("native-int4/vision.ptn", "unrelated")
-    monkeypatch.setattr(download, "snapshot_download", Mock(return_value=str(cache.snapshot)))
-    download._save_default(paths[0], source)
-    assert main(["pull", *args, "--remove"]) == 0
-    assert not any(path.exists() or path.is_symlink() for path in paths)
-    assert other.exists() and download.default_model() is None
-
-
-@pytest.mark.parametrize("variant", ["cuda-int4-text", "cuda-nvfp4-text"])
-def test_rocm_refuses_cuda_glimmer_before_download(hub, rocm_glimmer, capsys, variant):
-    hub.state.parent.mkdir()
-    hub.state.write_text("/previous/model.ptn")
-    assert main(["pull", "glimmer", "--variant", variant]) == 1
-    error = capsys.readouterr().err
-    assert "ROCm build serves .ptn" in error and variant in error
-    assert hub.state.read_text() == "/previous/model.ptn"
-    hub.api.model_info.assert_not_called()
-    hub.fetch.assert_not_called()
-    download.snapshot_download.assert_not_called()
-
-
-def test_the_rocm_build_still_pulls_explicit_1_0(monkeypatch):
-    monkeypatch.setattr(download.platform, "system", lambda: "Linux")
-    monkeypatch.setattr(download.platform, "machine", lambda: "x86_64")
-    monkeypatch.setattr(download, "installed_backend", lambda: "rocm")
-    source = download._model_source("1.0")
-    assert source.directory == "muse-glimmer-k-quant-17G-128K-native"
-    assert source.files == ["muse-glimmer-k-quant-17G-128K-native.ptn", "vision.ptn", "dflash.ptn"]
-    assert source.dflash and source.dflash_n_draft == 7 and set(source.sha256) == set(source.files)
-    assert source.vision == "vision.ptn"
-    monkeypatch.setattr(download, "installed_backend", lambda: "cuda")
-    assert download._model_source("1.0").directory.endswith("-cuda")
-
-
 @pytest.mark.parametrize(("variant", "draft"), [
     ("muse-glimmer-k-quant-17G-128K-native", "dflash.ptn"),
     ("muse-glimmer-k-quant-17G-128K-native-dflash2", "dflash2.ptn"),
@@ -2566,16 +2406,6 @@ def test_vision_must_be_a_listed_ptn_package_of_a_ptn_export(files, vision):
 def test_nested_vision_paths_must_be_canonical_and_inside_export(vision):
     with pytest.raises(ValueError):
         download.PulledModel(path="/model.ptn", files=["model.ptn", vision], vision=vision)
-
-
-def test_nested_vision_cannot_redirect_removal_through_a_symlink(cached_export, rocm_glimmer, capsys):
-    model, _ = cached_export.add("native-int4/model.ptn", "base")
-    vision, _ = cached_export.add("unrelated/vision.ptn", "other")
-    (model.parent / "vision").symlink_to(vision.parent, target_is_directory=True)
-    download._save_default(model, rocm_glimmer)
-    assert main(["pull", "--remove"]) == 1
-    assert "symlinked directory" in capsys.readouterr().err
-    assert model.exists() and vision.exists() and cached_export.state.exists()
 
 
 def test_cached_digests_match_on_the_path_inside_the_snapshot(cached_export, capsys):

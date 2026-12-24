@@ -31,6 +31,11 @@ def installed_backend() -> str | None:
     return _provenance().get("backend")
 
 
+def seven_only() -> bool:
+    """The Seven package supports a single target, even if provenance is missing."""
+    return installed_backend() not in {"cuda", "metal"}
+
+
 def installed_rocm_version() -> str | None:
     """The ROCm release a ROCm wheel's worker was built against, as its provenance records it."""
     version = _provenance().get("rocm_version")

@@ -11,14 +11,13 @@ To reproduce either fixture, put the JSON in its docstring in model.json and run
 import pytest
 
 
-@pytest.fixture(autouse=True, scope="session")
-def no_installed_backend():
-    """Test as in a source checkout, whatever wheel is installed: the ROCm CI job installs the +rocm wheel,
-    whose provenance would otherwise switch every test to its .ptn-only behaviour. Session-wide, so module
-    fixtures see it too; a test that sets a backend itself overrides it."""
-    from muse_inference import download, glimmer
+@pytest.fixture(scope="module")
+def upstream_backends():
+    """Opt in only for upstream multi-backend tests that use synthetic exports."""
+    from muse_inference import download, glimmer, resources
 
     with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(resources, "seven_only", lambda: False)
         for module in (download, glimmer):
             if hasattr(module, "installed_backend"):
                 patch.setattr(module, "installed_backend", lambda: None)
@@ -45,3 +44,35 @@ def text_pte():
         06000000 04000000 0e000000 76697369 6f6e5f65 6e636f64 65720000 07000000
         666f7277 61726400
     """)
+
+
+@pytest.fixture
+def hub(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from huggingface_hub.errors import LocalEntryNotFoundError
+    from muse_inference import download
+
+    state = tmp_path / "data" / "default-model"
+    monkeypatch.setattr(download, "default_model_file", lambda: state)
+    snapshot = tmp_path / "cache" / "snapshots" / ("a" * 40)
+    monkeypatch.setattr(download, "snapshot_download", Mock(side_effect=LocalEntryNotFoundError("not cached")))
+    # Nothing is cached file by file either, so no test reads the real Hub cache.
+    monkeypatch.setattr(download, "try_to_load_from_cache", lambda *args, **kwargs: None)
+
+    payloads = {}
+
+    def fetch(repo_id, filename, revision, force_download=False):
+        path = snapshot / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(payloads.get(filename, b"downloaded"))
+        return str(path)
+
+    api = Mock()
+    info = SimpleNamespace(sha="a" * 40, siblings=[])
+    api.model_info.return_value = info
+    monkeypatch.setattr(download, "HfApi", lambda: api)
+    fetch = Mock(side_effect=fetch)
+    monkeypatch.setattr(download, "hf_hub_download", fetch)
+    return SimpleNamespace(state=state, snapshot=snapshot, api=api, info=info, fetch=fetch, payloads=payloads)

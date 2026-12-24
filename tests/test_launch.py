@@ -20,6 +20,8 @@ from muse_inference import glimmer, launch, webui
 from muse_inference.cli import main
 from muse_inference.config import load_settings
 
+pytestmark = pytest.mark.usefixtures("upstream_backends")
+
 
 def wait_for(predicate, timeout=5):
     deadline = time.monotonic() + timeout
@@ -47,6 +49,10 @@ import json, os, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import muse_inference.runtime
+import muse_inference.resources
+
+# The fake runtime uses empty cross-platform model fixtures.
+muse_inference.resources.seven_only = lambda: False
 
 def serve(model, settings, listener=None, *, api_dialect="openai", evict_idle_sessions=False, queue_requests=False):
     root = Path(os.environ["LAUNCH_TEST_ROOT"])
@@ -312,7 +318,7 @@ def test_positional_opencode_launch(run_launch):
 
 
 @pytest.mark.parametrize("model_id,health,expected", [
-    ("glimmer_1_5", 200, 17), ("muse-glimmer-30B", 200, 17), ("other", 200, 1), ("muse-glimmer-30B", 503, 1),
+    ("glimmer_1_5", 200, 17), ("muse-glimmer-30B", 200, 1), ("other", 200, 1), ("muse-glimmer-30B", 503, 1),
 ])
 def test_attach_script_preserves_existing_service(tmp_path, model_id, health, expected):
     class Handler(BaseHTTPRequestHandler):

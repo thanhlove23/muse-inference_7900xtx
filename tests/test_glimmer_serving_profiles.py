@@ -22,7 +22,7 @@ USER = {"role": "user", "content": "Hello"}
 
 
 @pytest.fixture(scope="module")
-def app_for(tmp_path_factory):
+def app_for(upstream_backends, tmp_path_factory):
     source = Path(__file__).resolve().parents[1] / "python/src/muse_inference"
     if find_spec("muse_inference._vendor") is None:
         if (

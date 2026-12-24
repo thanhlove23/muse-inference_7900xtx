@@ -17,6 +17,9 @@ from muse_inference.config import load_settings
 ROOT = Path(__file__).resolve().parents[1]
 
 
+pytestmark = pytest.mark.usefixtures("upstream_backends")
+
+
 def test_worker_builds_in_the_pinned_helion_attention_kernels(tmp_path):
     build = runpy.run_path(str(ROOT / "packaging/build_native.py"))
     for name in build["HELION_CACHE_KERNELS"]:

@@ -337,7 +337,7 @@ def test_cuda_video_wheel_must_link_ffmpeg_and_include_its_source_notice(tmp_pat
 
 
 @pytest.mark.parametrize(("backend", "system", "suffix"), [
-    ("rocm", "Linux", "+rocm10.0.rdna3"), ("cuda", "Linux", ""), (None, "Linux", ""),
+    ("rocm", "Linux", "+rocm10.0.rdna3.r7.nvfp4"), ("cuda", "Linux", ""), (None, "Linux", "+rocm10.0.rdna3.r7.nvfp4"),
     # Only Linux builds read the backend variable; a Mac build stays the Metal wheel.
     ("rocm", "Darwin", ""),
 ])
@@ -399,6 +399,8 @@ def test_the_install_check_covers_what_the_installation_serves(tmp_path, monkeyp
 
     native = tmp_path / "native"
     native.mkdir()
+    if backend == "cuda":
+        monkeypatch.setenv("MUSE_INFERENCE_CATALOG", str(root / "tests/fixtures/upstream-models.yaml"))
     catalog = load_catalog()
     profiles = [model.serving for model in catalog.models.values()]
     profiles += [source for model in catalog.models.values() for sources in model.variants.values() for source in sources.values()]
@@ -463,6 +465,9 @@ def test_installed_package_uses_its_own_shared_resources(tmp_path, mode):
         ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", "_native", "_vendor"),
     )
     shutil.copytree(root / "tokenizers", project / "tokenizers")
+    (project / "packaging").mkdir()
+    for name in ("rocm.py", "seven-gfx1100.zip"):
+        shutil.copy2(root / "packaging" / name, project / "packaging" / name)
     shared = project / "default_config.toml"
     shared.write_text(shared.read_text().replace("port = 8080", "port = 8082"))
     environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
@@ -474,6 +479,9 @@ def test_installed_package_uses_its_own_shared_resources(tmp_path, mode):
     command = "bdist_wheel" if mode == "wheel" else "editable_wheel"
     arguments = [sys.executable, "setup.py", command, "--dist-dir", str(tmp_path / "dist")]
     if mode == "wheel":
+        old_native = project / "python/src/muse_inference/_native"
+        old_native.mkdir()
+        (old_native / "old-runtime.txt").write_text("local data")
         removed = project / "python/src/muse_inference/removed_module.py"
         removed.write_text("OLD = True\n")
         run(arguments, cwd=project)
@@ -491,6 +499,11 @@ def test_installed_package_uses_its_own_shared_resources(tmp_path, mode):
     python = installed / "bin/python"
     wheel = next((tmp_path / "dist").glob("*.whl"))
     with zipfile.ZipFile(wheel) as archive:
+        if mode == "wheel":
+            assert (old_native / "old-runtime.txt").read_text() == "local data"
+            with zipfile.ZipFile(project / "packaging/seven-gfx1100.zip") as payload:
+                native_files = [n.split("/_native/")[1] for n in archive.namelist() if "/_native/" in n]
+                assert sorted(native_files) == sorted(payload.namelist())
         assert not any(name.endswith("/removed_module.py") for name in archive.namelist())
         assert not any("muse_glimmer" in Path(name).parts for name in archive.namelist())
         metadata_name = next(
@@ -498,9 +511,10 @@ def test_installed_package_uses_its_own_shared_resources(tmp_path, mode):
         )
         metadata = Parser().parsestr(archive.read(metadata_name).decode())
         description = metadata.get_payload()
-        repository = "https://github.com/meta-models/muse-inference"
-        assert description.startswith("# muse-inference\n")
-        assert f"{repository}/blob/v{metadata['Version']}/docs/rocm.md#building-from-source" in description
+        repository = "https://github.com/thanhlove23/muse-inference_7900xtx"
+        release = metadata["Version"].split("+")[0]
+        assert description.startswith("# muse-inference")
+        assert f"{repository}/blob/v{release}/docs/seven-r4.md" in description
         if platform.system() == "Linux":
             assert wheel.name.endswith("-py3-none-linux_x86_64.whl")
         else:
@@ -509,10 +523,10 @@ def test_installed_package_uses_its_own_shared_resources(tmp_path, mode):
             assert tag in set(mac_platforms((26, 2), "arm64"))
             assert tag in set(mac_platforms((27, 0), "arm64"))
             assert tag not in set(mac_platforms((15, 0), "arm64"))
-        source_url = f"{repository}/tree/v{metadata['Version']}"
+        source_url = f"{repository}/tree/v{release}"
         assert f"Repository, {repository}" in metadata.get_all("Project-URL")
         assert f"Source, {source_url}" in metadata.get_all("Project-URL")
-        assert f"/blob/v{metadata['Version']}/default_config.toml" in description
+        assert f"/blob/v{release}/default_config.toml" in description
     run([str(python), "-I", "-m", "pip", "install", "--no-index", "--no-deps", str(wheel)])
     if mode == "wheel":
         shutil.rmtree(project)

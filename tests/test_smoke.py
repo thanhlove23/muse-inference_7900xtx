@@ -50,7 +50,7 @@ def test_wheel_smoke_passes_snapshot_filename_to_server(tmp_path, monkeypatch):
         run(tmp_path / "reports", checkpoint, model_format=".pte")
 
 
-def test_cuda_release_smoke_serves_a_solo_export_without_dflash(tmp_path, monkeypatch):
+def test_cuda_release_smoke_serves_a_solo_export_without_dflash(upstream_backends, tmp_path, monkeypatch):
     """The CUDA release smoke serves a local solo .pte with the serving defaults; that export has no
     DFlash program, so the worker must not be asked for DFlash."""
     import platform
@@ -150,13 +150,13 @@ def test_wheel_smoke_refuses_anything_but_a_bundled_tokenizer(value):
         check(value)
 
 
-@pytest.mark.parametrize(("scale", "flag"), [(1, False), (4, True)])
+@pytest.mark.parametrize(("scale", "flag"), [(None, False), (1, True), (4, True)])
 def test_wheel_smoke_forwards_the_token_budget_scale(tmp_path, scale, flag):
     command = runpy.run_path(str(Path(__file__).resolve().parents[1] / "packaging/smoke_wheel.py"))["smoke_command"](
         "http://127.0.0.1:1", tmp_path, scale)
     assert ("--token-budget-scale" in command) is flag
     if flag:
-        assert command[command.index("--token-budget-scale") + 1] == "4"
+        assert command[command.index("--token-budget-scale") + 1] == str(scale)
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "1.5", "x", ""])
@@ -171,13 +171,19 @@ def test_token_budget_scale_must_be_a_positive_integer(value):
         smoke.main(["--token-budget-scale", value])
 
 
-@pytest.mark.parametrize(("scale", "budgets"), [(1, [1, 128, 512]), (4, [1, 512, 2048])])
-def test_turn_budgets_above_one_are_scaled(monkeypatch, scale, budgets):
+@pytest.mark.parametrize(("model", "scale", "budgets"), [
+    ("fixture", None, [1, 128, 512]),
+    ("fixture", 4, [1, 512, 2048]),
+    ("glimmer_1_5", None, [1, 512, 2048]),
+    ("glimmer_1_5", 1, [1, 128, 512]),
+])
+def test_turn_budgets_above_one_are_scaled(monkeypatch, model, scale, budgets):
     import contextlib
     import io
     import json as _json
 
-    server = smoke.Server("http://localhost:8000", "fixture", 10, scale)
+    server = smoke.Server("http://localhost:8000", None, 10, scale)
+    server.model = model
     sent = []
 
     @contextlib.contextmanager
@@ -232,6 +238,8 @@ def test_the_smoke_command_line_reaches_the_server_and_the_smoke(tmp_path, monke
                          "--token-budget-scale", "4", "--output", str(tmp_path / "reports")])
     assert servers[0][servers[0].index("--native-device") + 1] == "gpu"
     command = smokes[0]
+    assert servers[0][servers[0].index("--concurrency") + 1] == "1"
+    assert command[command.index("--concurrency") + 1] == "1"
     assert command[2].endswith("scripts/smoke_test.py")
     created = []
 

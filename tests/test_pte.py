@@ -10,7 +10,7 @@ from muse_inference._pte import has_vision_encoder
 from muse_inference.config import load_settings
 
 
-def test_explicit_pte_and_snapshot_sibling_determine_vision(tmp_path, monkeypatch, text_pte, vision_pte):
+def test_explicit_pte_and_snapshot_sibling_determine_vision(upstream_backends, tmp_path, monkeypatch, text_pte, vision_pte):
     monkeypatch.setattr(runtime.platform, "system", lambda: "Darwin")
     snapshot = tmp_path / "snapshot"
     blobs = tmp_path / "blobs"

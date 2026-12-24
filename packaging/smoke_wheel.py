@@ -72,17 +72,18 @@ def bundled_tokenizer(value: str) -> str:
 positive_int = runpy.run_path(str(ROOT / "scripts/smoke_test.py"))["positive_int"]
 
 
-def smoke_command(url: str, output: Path, budget_scale: int = 1) -> list[str]:
+def smoke_command(url: str, output: Path, budget_scale: int | None = None, *, concurrency: int = 1) -> list[str]:
     return [sys.executable, "-I", str(ROOT / "scripts/smoke_test.py"),
-            "--base-url", url, "--requests", "8", "--concurrency", "4", "--output", str(output / "smoke.json"),
-            *(["--token-budget-scale", str(budget_scale)] if budget_scale != 1 else [])]
+            "--base-url", url, "--requests", "8", "--concurrency", str(concurrency), "--output", str(output / "smoke.json"),
+            *(["--token-budget-scale", str(budget_scale)] if budget_scale is not None else [])]
 
 
 def run(output: Path, model: Path, native_device: str | None = None, tokenizer: str | None = None,
-        budget_scale: int = 1, *, model_format: str) -> None:
+        budget_scale: int | None = None, *, model_format: str) -> None:
     import muse_inference
 
     model = check_model(model, model_format)
+    concurrency = 1 if model_format == ".ptn" else 4
     if not Path(muse_inference.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
         raise RuntimeError("Install the built wheel first; do not use an editable installation.")
     output.mkdir(parents=True, exist_ok=True)
@@ -106,7 +107,7 @@ def run(output: Path, model: Path, native_device: str | None = None, tokenizer: 
         with log_path.open("w") as log:
             server = subprocess.Popen(
                 [*command, "serve", "--model", str(model), "--host", "127.0.0.1", "--port", str(port),
-                 "--context", "4096", "--concurrency", "4", "--prefix-cache-entries", "8",
+                 "--context", "4096", "--concurrency", str(concurrency), "--prefix-cache-entries", "8",
                  "--prefix-checkpoint-prompt-end", "every",
                  *(["--native-device", native_device] if native_device else []),
                  *(["--tokenizer", tokenizer] if tokenizer else [])],
@@ -128,7 +129,7 @@ def run(output: Path, model: Path, native_device: str | None = None, tokenizer: 
                     if time.monotonic() >= deadline:
                         raise RuntimeError("Server did not become ready within 180 seconds")
                     time.sleep(0.5)
-                subprocess.run(smoke_command(url, output, budget_scale), cwd=home, env=env, check=True, timeout=600)
+                subprocess.run(smoke_command(url, output, budget_scale, concurrency=concurrency), cwd=home, env=env, check=True, timeout=600)
                 if server.poll() is not None:
                     raise RuntimeError(f"Server exited during the smoke test ({server.returncode})")
             except BaseException:
@@ -164,8 +165,8 @@ def main(argv: list[str] | None = None) -> None:
                         help="device for a .ptn; gpu fails the smoke when the GPU backend does not load")
     parser.add_argument("--tokenizer", type=bundled_tokenizer,
                         help="bundled tokenizer profile for a model other than the default, e.g. tokenizers/glimmer_1_0")
-    parser.add_argument("--token-budget-scale", type=positive_int, default=1,
-                        help="multiply each smoke turn's token budget above 1, for models that reason longer")
+    parser.add_argument("--token-budget-scale", type=positive_int,
+                        help="multiply each smoke turn's token budget above 1 (default 4 for Glimmer 1.5, otherwise 1)")
     args = parser.parse_args(argv)
     if args.check_model_only:
         try:

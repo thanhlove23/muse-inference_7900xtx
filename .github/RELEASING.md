@@ -1,8 +1,25 @@
-# Releasing muse-inference
+# Releasing muse-inference · r7(nvfp4)
 
-One release version and Git tag cover every supported platform. Each platform
-builds and tests on its own machine. The coordinator collects the verified wheels
-and publishes them together on GitHub Releases.
+This release uses a manual GitHub release with tag `r7-nvfp4` and title
+`r7(nvfp4)`. The upstream multi-platform workflows in this checkout do
+not build the Seven R4 release. Do not use a `v*` tag for this procedure.
+
+Build the Linux x86-64 wheel from a clean checkout with `python -m build --wheel`.
+Run `python packaging/check_wheel.py --install dist/*.whl` and install the
+wheel in an isolated environment on the [supported GPU](../README.md).
+Run `muse-inference pull glimmer` and verify the installed wheel with
+`python packaging/smoke_wheel.py --format ptn --model /absolute/path/to/model.ptn --native-device gpu`.
+Keep `dflash2.ptn` next to the converted model.
+
+Attach the tested wheel, the source ZIP from the same commit and
+`SHA256SUMS`. Verify all three assets before publishing. Model weights
+are downloaded separately by the CLI. See [Seven R4](../docs/seven-r4.md).
+
+---
+
+# Upstream workflow reference
+
+The historical instructions below describe the upstream project.
 
 ## Adding a model release
 

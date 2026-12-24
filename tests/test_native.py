@@ -12,6 +12,8 @@ from muse_inference import glimmer, runtime
 from muse_inference.cli import main
 from muse_inference.config import load_settings
 
+pytestmark = pytest.mark.usefixtures("upstream_backends")
+
 
 def flag(options, name):
     return options[options.index(name) + 1]

@@ -141,7 +141,7 @@ def test_text_only_serving_is_unchanged(tmp_path, monkeypatch):
     assert not any(option.startswith("--native-vision") for option in options)
 
 
-def test_a_pte_refuses_a_vision_package(package, monkeypatch):
+def test_a_pte_refuses_a_vision_package(upstream_backends, package, monkeypatch):
     model, _, settings = package
     monkeypatch.setattr(glimmer.platform, "system", lambda: "Darwin")
     with pytest.raises(ValueError, match="a .pte carries its own vision encoder"):

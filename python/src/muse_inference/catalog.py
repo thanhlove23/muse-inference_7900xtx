@@ -257,7 +257,10 @@ class ModelCatalog:
 
 
 def catalog_path() -> Path:
-    # A local catalog replaces the bundled one, e.g. to try .ptn variants before a release lists them.
+    from .resources import seven_only
+
+    if seven_only():
+        return resource_path("models.yaml")
     override = os.environ.get("MUSE_INFERENCE_CATALOG")
     if not override:
         return resource_path("models.yaml")

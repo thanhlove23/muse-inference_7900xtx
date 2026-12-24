@@ -9,6 +9,8 @@ import platform
 import pytest
 from muse_inference import cli, glimmer, runtime
 
+pytestmark = pytest.mark.usefixtures("upstream_backends")
+
 
 @pytest.mark.parametrize(("config", "flag", "expected"), [
     (None, None, "1"),

@@ -8,7 +8,7 @@ import platform
 import sys
 from pathlib import Path
 
-from . import __version__
+from . import RELEASE_NAME, resources
 from .config import Settings, config_overrides, load_defaults, load_settings
 from .resources import resource_path
 
@@ -44,8 +44,9 @@ def tokenizer_folder(value: str) -> str:
 
 
 def parser() -> argparse.ArgumentParser:
+    seven = resources.seven_only()
     root = argparse.ArgumentParser(
-        prog="muse-inference", description="Run Meta’s Muse models locally",
+        prog="muse-inference", description=f"Muse Glimmer 1.5 · {RELEASE_NAME} · Seven R4",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""Quickstart:
   muse-inference pull glimmer
@@ -53,32 +54,25 @@ def parser() -> argparse.ArgumentParser:
 
 Run muse-inference pull --help or muse-inference serve --help for options.""",
     )
-    root.add_argument("--version", action="version", version=__version__)
+    root.add_argument("--version", action="version", version=RELEASE_NAME)
     commands = root.add_subparsers(dest="command")
     command = commands.add_parser(
         "pull", help="Download or select a model", allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Select the model for the next serve. Complete downloads are reused offline.\n"
-        "Glimmer 1.5 uses NVFP4 on SM120 and INT4 on SM80 through SM119. On SM121 or newer,\n"
-        "pass --variant cuda-int4-text. ROCm uses native INT4 + DFlash2 + CPU vision by default\n"
-        "(pass --no-vision for text-only). A running server keeps its current model until restarted.",
+        description="Download Glimmer 1.5 NVFP4 for Seven R4 with DFlash2 and optional CPU vision.",
         epilog="""Examples:
   muse-inference pull --list
   muse-inference pull glimmer
   muse-inference pull glimmer --no-vision
-  muse-inference pull 1.0
-  muse-inference pull glimmer --variant <folder-name>
   muse-inference pull glimmer --force
-  muse-inference pull --remove
-  muse-inference pull glimmer --variant <folder-name> --remove""",
+  muse-inference pull --remove""",
     )
     command.add_argument(
-        "model_name", nargs="?", help="Model name or family alias from --list (e.g. glimmer or glimmer_1_5)"
+        "model_name", nargs="?", help="Model name or alias (glimmer, glimmer_1_5, 1.5)"
     )
-    command.add_argument(
-        "--variant",
-        help="Checkpoint folder name. Downloads default to the model's preferred variant.",
-    )
+    command.set_defaults(variant=None)
+    if not seven:
+        command.add_argument("--variant", help="Variant name from --list.")
     command.add_argument(
         "--vision",
         action=argparse.BooleanOptionalAction,
@@ -95,7 +89,7 @@ Run muse-inference pull --help or muse-inference serve --help for options.""",
     )
     actions.add_argument(
         "--remove", action="store_true",
-        help="Delete the specified download or the current selection. Use --variant to disambiguate cached CUDA exports.",
+        help="Delete the specified download or the current selection.",
     )
     # Help must remain usable even when the serving defaults need repair.
     try:
@@ -115,15 +109,15 @@ Run muse-inference pull --help or muse-inference serve --help for options.""",
     command = commands.add_parser(
         "serve", help="Start the local server",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Serve the selected model, or a local model supplied with --model.\n"
-        "Scripts can reuse a running muse-inference server when neither the model nor the tokenizer is explicitly selected. A server started for a script\n"
+        description="Serve the selected NVFP4 model or a local Seven R4 NVFP4 model.\n"
+        "A server started for a script\n"
         "or client stops when it exits. Stop a standalone server with Ctrl+C.",
         epilog="""Examples:
   muse-inference serve
   muse-inference serve opencode
   muse-inference serve foo.py
   muse-inference serve --port 8001 foo.py -- --count 3
-  muse-inference serve --model /path/to/model.pte --no-dflash
+  muse-inference serve --model /path/to/model.ptn
   muse-inference serve --config ./config.toml --port 8001
 
 Shown defaults come from default_config.toml. CLI flags override --config settings;
@@ -131,7 +125,7 @@ both override the selected model's defaults. Temperature and max_tokens are set
 by the client on each request.""",
     )
     command.add_argument("--config", type=Path, help="TOML overrides; read only when explicitly supplied")
-    command.add_argument("--model", help="Local .pte or .ptn file, or a directory holding one (with one of each, this build's format); "
+    command.add_argument("--model", help="Seven R4 NVFP4 model.ptn or its directory; "
         "otherwise use the selected model")
     command.add_argument(
         "--tokenizer", type=tokenizer_folder, metavar="DIR",
@@ -153,7 +147,10 @@ by the client on each request.""",
         help="Reply limit for requests that set no max_tokens, lowered to the room left in the context; "
         f"0 turns it off (default: {default_value('default_max_tokens')})",
     )
-    command.add_argument("--concurrency", type=int, help=f"Concurrent sessions; higher values use more memory (default: {default_value('concurrency')})")
+    command.add_argument(
+        "--concurrency", type=int, choices=[1] if seven else None,
+        help="Seven R4 supports one active session." if seven else "Number of concurrent sessions.",
+    )
     command.add_argument("--prefix-cache-entries", type=int, help=f"Cached prompt prefixes; 0 disables caching (default: {default_value('prefix_cache_entries')})")
     command.add_argument(
         "--prefix-checkpoint-prompt-end",
@@ -166,27 +163,28 @@ by the client on each request.""",
         "for a .pte; a .ptn uses it when a draft is set or found next to the model)",
     )
     command.add_argument("--dflash-n-draft", type=int, help=f"Draft tokens per step; 0 uses the model's maximum (default: {default_value('dflash_n_draft')})")
-    command.add_argument(
-        "--kv-storage",
-        choices=["fp32", "q4_gs32_zpf16", "q4_1"],
-        help="KV storage of the full-attention layers; q4_gs32_zpf16 keeps them in 4 bits (default: the worker's, unquantized on Mac)",
-    )
-    command.add_argument(
-        "--helion-kernels", action=argparse.BooleanOptionalAction, default=None,
-        help="CUDA: run all exported Helion prefill kernels (attention and any int4 x int8 GEMMs) "
-        f"on a matching GPU (default: {default_value('helion_kernels')})",
-    )
-    command.add_argument(
-        "--helion-attention", action=argparse.BooleanOptionalAction, default=None,
-        help="Mac only: run the built-in Helion attention kernels for Apple M-series chips (on by default)",
-    )
-    command.add_argument(
-        "--device-optimized-linears", action=argparse.BooleanOptionalAction, default=None,
-        help=f"Mac: run the Helion linear kernels a model was exported with (default: {default_value('device_optimized_linears')})",
-    )
+    if not seven:
+        command.add_argument(
+            "--kv-storage",
+            choices=["fp32", "q4_gs32_zpf16", "q4_1"],
+            help="KV storage of the full-attention layers; q4_gs32_zpf16 keeps them in 4 bits (default: the worker's, unquantized on Mac)",
+        )
+        command.add_argument(
+            "--helion-kernels", action=argparse.BooleanOptionalAction, default=None,
+            help="CUDA: run all exported Helion prefill kernels "
+            f"on a matching GPU (default: {default_value('helion_kernels')})",
+        )
+        command.add_argument(
+            "--helion-attention", action=argparse.BooleanOptionalAction, default=None,
+            help="Mac only: run the built-in Helion attention kernels for Apple M-series chips (on by default)",
+        )
+        command.add_argument(
+            "--device-optimized-linears", action=argparse.BooleanOptionalAction, default=None,
+            help=f"Mac: run the Helion linear kernels a model was exported with (default: {default_value('device_optimized_linears')})",
+        )
     command.add_argument(
         "--native-device",
-        choices=["auto", "gpu", "cpu"],
+        choices=["auto", "gpu"] if seven else ["auto", "gpu", "cpu"],
         help=f"Device for .ptn models (default: {default_value('native_device')})",
     )
     command.add_argument(
@@ -196,8 +194,9 @@ by the client on each request.""",
     )
     command.add_argument(
         "--native-kv-storage",
-        choices=["fp16", "q4_1"],
-        help="KV cache of .ptn models: fp16 is unquantized (F16 on a GPU); q4_1 packs the full-attention "
+        choices=["fp16"] if seven else ["fp16", "q4_1"],
+        help="Seven R4 KV cache: 13 global layers use NVFP4, 39 rolling layers and 5 draft layers use FP16."
+        if seven else "KV cache of .ptn models: fp16 is unquantized (F16 on a GPU); q4_1 packs the full-attention "
         f"layers in Q4_1 and needs a launcher that supports it (default: {default_value('native_kv_storage')})",
     )
     command.add_argument("--native-vision-ptn", metavar="PATH", help="Vision package for image prompts to a .ptn model, exported from the same model")
@@ -316,6 +315,7 @@ def main(argv: list[str] | None = None) -> int:
             # Helion settings it serves with, so a request for any of them starts its own.
             if (
                 settings.model is None
+                and not resources.seven_only()
                 and not values.keys() & UNADVERTISED_SETTINGS
                 and not selection_needs_its_own_server()
                 and reusable_server(settings, expected_id=values.get("model_id"))
@@ -349,6 +349,9 @@ def main(argv: list[str] | None = None) -> int:
 
             raise ValueError(missing_model_hint())
         model = resolve_model(model)
+        from .glimmer import require_seven_model
+
+        require_seven_model(model)
         if model.suffix == ".pte" and platform.system() == "Linux" and "helion_attention" in values:
             raise ValueError(
                 "helion_attention is Mac-only. On CUDA use [backends.cuda] helion_kernels "

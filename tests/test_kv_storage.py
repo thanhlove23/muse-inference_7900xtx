@@ -7,6 +7,8 @@ import pytest
 from muse_inference import glimmer
 from muse_inference.config import load_settings
 
+pytestmark = pytest.mark.usefixtures("upstream_backends")
+
 
 def test_kv_storage_is_left_to_the_worker_by_default(tmp_path, monkeypatch):
     monkeypatch.setattr(glimmer.platform, "system", lambda: "Darwin")

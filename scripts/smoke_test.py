@@ -6,7 +6,7 @@
 
 Uses only Python's standard library. No agent client or model download is needed.
 Run against a dedicated server: this test consumes session and prefix-cache capacity.
-Use --requests 24 to add sustained concurrent traffic after the smoke checks.
+Use --requests 24 for a longer test. Set --concurrency only on multi-session servers.
 """
 
 from __future__ import annotations
@@ -84,7 +84,7 @@ def stream_response(response):
 
 
 class Server:
-    def __init__(self, base_url, model, timeout, budget_scale=1):
+    def __init__(self, base_url, model, timeout, budget_scale=None):
         self.base_url = base_url.rstrip("/").removesuffix("/v1")
         self.model = model
         self.timeout = timeout
@@ -122,11 +122,17 @@ class Server:
              max_tokens=256, tool_choice="auto", expected_finish=None):
         require(not self.stopping.is_set(), "Smoke test stopped after a failure or interrupt")
         if max_tokens > 1:
-            max_tokens *= self.budget_scale
+            # The model ID can be auto-detected after construction. Even low effort
+            # on Glimmer 1.5 can spend several hundred tokens before the answer.
+            default_scale = 4 if self.model == "glimmer_1_5" else 1
+            max_tokens *= self.budget_scale if self.budget_scale is not None else default_scale
         body = {
             "model": self.model, "session_id": session, "messages": messages,
             "temperature": 0.0, "max_tokens": max_tokens, "stream": stream,
         }
+        if self.model == "glimmer_1_5":
+            # Keep the short smoke prompts within their budgets regardless of the template default.
+            body["reasoning_effort"] = "low"
         if tools is not None:
             body.update(tools=tools, tool_choice=tool_choice, parallel_tool_calls=True)
         if stream:
@@ -314,10 +320,12 @@ def exercise(server, concurrency, requests, context):
         finally:
             server.close(session)
 
-    children = dict(zip(jobs, parallel(server, 2, child, jobs)))
-    intervals = [value[1] for value in children.values()]
-    require(max(r["started"] for r in intervals) < min(r["finished"] for r in intervals),
-            "Child HTTP requests did not overlap")
+    # A single-slot worker can still verify the isolation of both child sessions.
+    children = dict(zip(jobs, parallel(server, min(concurrency, len(jobs)), child, jobs)))
+    if concurrency > 1:
+        intervals = [value[1] for value in children.values()]
+        require(max(r["started"] for r in intervals) < min(r["finished"] for r in intervals),
+                "Child HTTP requests did not overlap")
     # Return results in reverse call order so the parent must match them by call ID.
     for job in reversed(delegated):
         parent.append({"role": "tool", "tool_call_id": delegated[job], "content": children[job][0]})
@@ -327,7 +335,7 @@ def exercise(server, concurrency, requests, context):
     require(actual == receipts,
             f"parent/results: tool results paired incorrectly; expected {receipts}, got {actual}")
     server.close(parent_session)
-    print("PASS parallel agents, reversed tool results, escaped arguments, empty results, and warm tool turns", flush=True)
+    print("PASS child sessions, reversed tool results, escaped arguments, empty results, and warm tool turns", flush=True)
 
     if not requests:
         return
@@ -352,7 +360,7 @@ def exercise(server, concurrency, requests, context):
             server.close(session)
 
     parallel(server, concurrency, traffic, range(concurrency))
-    print("PASS concurrent multi-turn traffic, streaming, and session isolation", flush=True)
+    print("PASS multi-turn traffic, streaming, and session isolation", flush=True)
 
 
 def positive_int(value):
@@ -369,15 +377,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base-url", default="http://127.0.0.1:8000", help="Existing server URL")
     parser.add_argument("--model", help="Model ID (auto-detected when the server exposes one model)")
-    parser.add_argument("--concurrency", type=int, default=4, help="Load sessions; must fit server capacity (default: 4)")
+    parser.add_argument("--concurrency", type=int, default=1, help="Load sessions; must fit server capacity (default: 1)")
     parser.add_argument("--requests", type=int, default=0, help="Optional extra load requests (default: 0)")
     parser.add_argument("--timeout", type=float, default=60, help="HTTP socket timeout in seconds (default: 60)")
     parser.add_argument("--output", type=Path, help="Write metrics and pass/fail result as JSON")
-    parser.add_argument("--token-budget-scale", type=positive_int, default=1,
-                        help="Multiply each turn's token budget above 1 by this (default: 1)")
+    parser.add_argument("--token-budget-scale", type=positive_int,
+                        help="Multiply each turn's token budget above 1 by this (default 4 for Glimmer 1.5, otherwise 1)")
     args = parser.parse_args(argv)
-    if args.concurrency < 2 or (args.requests != 0 and args.requests < 2 * args.concurrency) or args.timeout <= 0:
-        parser.error("need concurrency >=2, requests either 0 or >=2*concurrency, and timeout >0")
+    if args.concurrency < 1 or (args.requests != 0 and args.requests < 2 * args.concurrency) or args.timeout <= 0:
+        parser.error("need concurrency >=1, requests either 0 or >=2*concurrency, and timeout >0")
     server = Server(args.base_url, args.model, args.timeout, args.token_budget_scale)
     started = time.monotonic()
     error = None

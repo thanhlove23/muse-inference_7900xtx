@@ -1,0 +1,11 @@
+{
+ "llm": {
+  "methods": {
+   "draft_forward": {
+    "output.weight": "draft_forward/head.parametrizations.weight.original0",
+    "token_embd.weight": "draft_forward/embed.parametrizations.weight.original0"
+   }
+  },
+  "version": "0.1"
+ }
+}

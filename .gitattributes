@@ -1,0 +1,6 @@
+# Keep historical stock restoration tools and test catalogs out of release archives.
+presets/15-clean-fix2-stock export-ignore
+scripts/build_fork_wheel.py export-ignore
+tests export-ignore
+docs/pi-offline-demo.mp4 export-ignore
+img/pi-offline-demo.webp export-ignore

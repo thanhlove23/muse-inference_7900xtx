@@ -8,13 +8,12 @@
 # Precedence: CLI flags > explicit --config file > pulled model defaults > this file.
 # Relative model paths use the current directory. Relative tokenizer paths use
 # the package resources. Worker names refer to executables in the package.
-# Example: muse-inference serve --model /path/model.pte --config ./config.toml
+# Example: muse-inference serve --model /path/model.ptn --config ./config.toml
 
-# Local .pte or .ptn file, or a directory holding one model (not recursive); a
-# directory with one of each serves the format this build runs.
+# Seven R4 NVFP4 model.ptn or the directory that contains it.
 # Alternatively, pass --model. If neither is set, serve uses
 # the model from the last successful muse-inference pull (without downloading).
-# model = "/absolute/path/to/model.pte"
+# model = "/absolute/path/to/model.ptn"
 
 # Serving profile for a local Glimmer 1.5 export supplied with --model.
 # Catalog models supply their own API ID and can override these assets.
@@ -96,11 +95,10 @@ helion_kernels = true
 
 # .ptn models (ExecuTorch's native backend).
 [backends.native]
-# "auto" uses the GPU when one is present, else the CPU; "gpu" or "cpu" forces one.
+# Seven R4 requires a gfx1100 GPU.
 device = "auto"
-# KV cache. "fp16" is unquantized: F16 on a GPU (F32 on the CPU). "q4_1" packs the
-# full-attention layers' keys and values in Q4_1 and needs an ExecuTorch launcher
-# that accepts --kv-storage q4_1 for the native backend.
+# Leave this baseline at fp16. Seven R4 stores the 13 global K/V layers in NVFP4.
+# The 39 rolling local layers and 5 DFlash2 draft layers use FP16.
 kv_cache = "fp16"
 # DFlash on a GPU when a draft is set or found next to the model.
 dflash = true

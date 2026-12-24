@@ -14,6 +14,7 @@ import asyncio
 import json
 import logging
 import math
+import os
 from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Callable, Iterable, Optional, Protocol
@@ -28,10 +29,9 @@ from .errors import (
     ModelNotFound,
     SessionCapacity,
 )
-from .hud.metrics import record_error, Turn
+from .hud.metrics import Turn, record_error
 from .openai_transcript import OpenAITranscriptState
 from .protocol import (
-    _new_id,
     ChatCompletionChunk,
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -44,13 +44,14 @@ from .protocol import (
     ResponseMessage,
     ToolCall,
     Usage,
+    _new_id,
 )
 from .session_runtime import (
-    _SessionLocks,
     GenerationOptions,
     GenStats,
     PromptInput,
     SessionRuntime,
+    _SessionLocks,
 )
 from .tool_parsers import HermesDetector, ToolCallItem
 from .worker_client import WorkerError
@@ -807,7 +808,7 @@ class ServingChat:
     ) -> GenerationOptions:
         return GenerationOptions(
             max_new_tokens=self._max_tokens(req, prompt_tokens),
-            temperature=req.temperature if req.temperature is not None else 0.0,
+            temperature=req.temperature if req.temperature is not None else float(os.getenv("MUSE_DEFAULT_TEMPERATURE", "0.0")),
             top_p=req.top_p if req.top_p is not None else 0.95,
             top_k=req.top_k if req.top_k is not None else 64,
             seed=req.seed if req.seed is not None else 0,

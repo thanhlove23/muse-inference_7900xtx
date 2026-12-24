@@ -1,0 +1,47 @@
+"""Package the tested gfx1100 native directory without any model or cache data."""
+
+import argparse
+import hashlib
+import shutil
+import subprocess
+import tempfile
+import zipfile
+from pathlib import Path
+
+
+def pack(source: Path, archive: Path):
+    files = [
+        "muse_glimmer_batching_worker",
+        "THIRD_PARTY_NOTICES",
+        "libggml.so.1",
+        "libggml-base.so.1",
+        "libggml-hip.so",
+        "libz.so.1",
+        "libmuse_mask.so",
+        "libmuse_topk.so",
+        "libmuse_settle.so",
+        "libmuse_nv4_connected.so",
+        "libmuse_nv4_kvsettle.so",
+        "libmuse_nvfp4_opt.so",
+        *(p.name for p in source.glob("libggml-cpu-*.so")),
+    ]
+    if "libggml-cpu-x64.so" not in files:
+        raise ValueError("Missing baseline CPU module")
+    with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(archive, "w") as bundle:
+        for name in sorted(files):
+            dest = Path(tmp) / name
+            shutil.copyfile(source / name, dest)
+            if name != "THIRD_PARTY_NOTICES":
+                subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", dest], check=True)
+            bundle.writestr(
+                zipfile.ZipInfo(name), dest.read_bytes(), compress_type=zipfile.ZIP_DEFLATED
+            )
+    with archive.open("rb") as f:
+        print(hashlib.file_digest(f, "sha256").hexdigest())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("native", type=Path)
+    args = parser.parse_args()
+    pack(args.native, Path(__file__).with_name("seven-gfx1100.zip"))

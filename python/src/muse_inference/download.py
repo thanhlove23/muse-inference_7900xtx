@@ -216,7 +216,7 @@ def _check_servable(model: str, export: str) -> None:
 def missing_model_hint() -> str:
     """What serve asks for when no model is set or pulled: this build's catalog route or a local model."""
     if installed_backend() == "rocm":
-        return "Run muse-inference pull glimmer or pass --model /path/to/model.ptn."
+        return "Only Seven R4 NVFP4 is supported. Run muse-inference pull glimmer."
     return "Run muse-inference pull glimmer or pass --model /path/to/model.pte."
 
 
@@ -240,6 +240,12 @@ def default_model() -> PulledModel | None:
             ) from error
     else:
         selected = PulledModel(path=Path(value))
+    from .resources import seven_only
+
+    if seven_only():
+        if selected.path != _seven_root() / "model.ptn":
+            return None
+        return selected
     # Before serving profiles, pull saved only Glimmer 1.0 checkpoints, either
     # as a path or as JSON with export settings. Keep those usable offline.
     if selected.model_id is None and selected.tokenizer is None and selected.path.suffix == ".pte":
@@ -288,8 +294,62 @@ def export_file(directory: Path, name: str) -> Path:
     return path
 
 
+SEVEN_DIRECTORY = "native-nvfp4-r4"
+SEVEN_INPUTS = {
+    "model.ptn": ("cuda-nvfp4-text/aoti_cuda_blob.ptd", "e1d736d10002381dc382f8226f117350c63cd4cdd7332bd3474fe452a5fd89be"),
+    "dflash2.ptn": ("native-int4/dflash2.ptn", "3d4b1b19bfe882529045a5c0d00cdf23e7e3bb963ef90d80f509c82d00ef9aa0"),
+    "vision/vision.ptn": ("native-int4/vision/vision.ptn", "552f32ff3c4a9747b8649daa8f8cd044bc26463c5910c9f381ffb010ceb4c799"),
+}
+
+
+def _seven_root() -> Path:
+    return default_model_file().parent / SEVEN_DIRECTORY
+
+
+def _pull_seven(source: ModelSource, force: bool) -> Path:
+    """Build locally, never modifying the Hub cache or selecting a partial model."""
+    import shutil
+
+    from .glimmer import check_seven_gpu
+    from .seven_convert import convert_draft, convert_target
+
+    check_seven_gpu(downloading=True)
+    root = _seven_root()
+    if root.is_symlink():
+        raise ValueError(f"Unexpected link in Seven export: {root}")
+    root.mkdir(parents=True, exist_ok=True)
+    builders = {"model.ptn": convert_target, "dflash2.ptn": convert_draft, "vision/vision.ptn": shutil.copyfile}
+    with tempfile.TemporaryDirectory(dir=root) as scratch:
+        for name in source.files:
+            dst = export_file(root, name)
+            if dst.is_symlink():
+                raise ValueError(f"Unexpected link in Seven export: {dst}")
+            expected = source.sha256[name]
+            if not force and dst.is_file() and _sha256(dst) == expected:
+                print(f"Verified cached Seven R4 {name}", flush=True)
+                continue
+            filename, digest = SEVEN_INPUTS[name]
+            print(f"Fetching and verifying {filename}", flush=True)
+            raw = Path(hf_hub_download(source.repo_id, filename, revision=source.revision, force_download=force))
+            if _sha256(raw) != digest:
+                raise ValueError(f"SHA-256 mismatch for {filename}. Retry with --force.")
+            print(f"Preparing Seven R4 {name} ...", flush=True)
+            result = Path(scratch) / dst.name
+            builders[name](raw, result)
+            if _sha256(result) != expected:
+                raise ValueError(f"Seven R4 conversion failed SHA-256 verification: {name}")
+            dst.parent.mkdir(exist_ok=True)
+            result.replace(dst)
+    model = root / "model.ptn"
+    _save_default(model, source)
+    return model
+
+
 def _local_export(source: ModelSource, *, allow_partial: bool = False) -> tuple[Path, list[Path]] | None:
     """Inspect an existing snapshot without contacting the Hub or downloading files."""
+    if source.directory == SEVEN_DIRECTORY:
+        root = _seven_root()
+        return (root / "model.ptn", [root / name for name in source.files]) if root.is_dir() else None
     try:
         snapshot = Path(snapshot_download(
             source.repo_id, revision=source.revision, local_files_only=True,
@@ -431,6 +491,40 @@ def _variant_for_removal(
     return complete[0] if complete else default
 
 
+def _remove_seven(version: str | None, variant: str | None, selected: PulledModel | None) -> Path | None:
+    """Clean up the shared Seven export, including a first pull stopped before selection."""
+    root = _seven_root()
+    if root.is_symlink():
+        raise ValueError(f"Unexpected link in Seven export: {root}")
+    if version is None and selected is None and not root.exists():
+        print("No model selected. Nothing to remove.")
+        return None
+    source = _model_source(version or "glimmer", variant, servable=False)
+    if source.directory != SEVEN_DIRECTORY or not source.files or not set(source.files) <= SEVEN_INPUTS.keys():
+        raise ValueError("Unexpected Seven export. No files were removed.")
+    if variant is not None and selected and set(selected.files or ()) - set(source.files):
+        print("Kept the shared files for the selected vision model. Use pull glimmer --remove to remove it.")
+        return None
+    # Validate every path before touching any file. Never use the saved file list as deletion targets.
+    paths = [export_file(root, name) for name in source.files]
+    for path in paths:
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError(f"Unexpected Seven export path: {path}. No files were removed.")
+    removed = [path for path in paths if path.is_file()]
+    for path in removed:
+        path.unlink()
+    if selected is not None and default_model() == selected:
+        default_model_file().unlink(missing_ok=True)
+    model = root / "model.ptn"
+    if model in removed:
+        return model
+    if removed:
+        print(f"Removed {', '.join(str(path.relative_to(root)) for path in removed)}.")
+    else:
+        print("No local Seven files to remove.")
+    return None
+
+
 def remove_model(version: str | None = None, variant: str | None = None) -> Path | None:
     try:
         selected = default_model()
@@ -440,6 +534,10 @@ def remove_model(version: str | None = None, variant: str | None = None) -> Path
             print("Cleared invalid selection. No model files were removed; use a model version to target a download.")
             return None
         selected = None
+    from .resources import seven_only
+
+    if seven_only():
+        return _remove_seven(version, variant, selected)
     if version is not None:
         # An export another installation pulled can still be removed by name.
         source = _model_source(version, variant, servable=False, selected=selected)
@@ -682,7 +780,7 @@ def resolve_vision_variant(version: str, *, enabled: bool = True) -> str:
 
 def pull(version: str, variant: str | None = None, force: bool = False) -> Path:
     source = _model_source(version, variant)
-    if not force and source.files is not None:
+    if source.directory != SEVEN_DIRECTORY and not force and source.files is not None:
         local = _local_export(source)
         complete = local is not None and all(p.is_file() for p in local[1])
         if complete:
@@ -705,6 +803,8 @@ def pull(version: str, variant: str | None = None, force: bool = False) -> Path:
                   file=sys.stderr, flush=True)
     repo_id = source.repo_id
     try:
+        if source.directory == SEVEN_DIRECTORY:
+            return _pull_seven(source, force)
         # A release branch moves. Let the Hub resolve it once, download the declared files together,
         # and record its local branch ref so a subsequent pull can find the snapshot offline.
         snapshot = None

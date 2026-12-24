@@ -3,12 +3,14 @@
 
 """Tag wheels containing an executable as platform-specific, without a Python ABI."""
 
+import hashlib
 import json
 import os
 import platform
 import runpy
 import shutil
 import tomllib
+import zipfile
 from pathlib import Path
 
 from setuptools import setup
@@ -29,6 +31,28 @@ SHARED_DATA = (
 )
 
 
+def install_seven(package):
+    """Use only the attested R4 payload, even on a checkout with old build products."""
+    archive = root / "packaging/seven-gfx1100.zip"
+    with archive.open("rb") as f:
+        if hashlib.file_digest(f, "sha256").hexdigest() != "d5cc63fc2de7608a648cbc69083b43c954e1a792b409fbbd3184a41bd0576ff0":
+            raise ValueError("Seven R4 native payload checksum mismatch")
+        with zipfile.ZipFile(f) as bundle:
+            native = package / "_native"
+            native.mkdir(parents=True, exist_ok=True)
+            if native.is_symlink():
+                raise ValueError("Refusing to install into a symlinked native directory")
+            extras = {file.name for file in native.iterdir()} - set(bundle.namelist())
+            if extras:
+                raise ValueError(f"Unexpected files in {native}: {sorted(extras)}. Use a clean checkout.")
+            for name in bundle.namelist():
+                dest = native / name
+                if dest.is_symlink():
+                    raise ValueError(f"Refusing symlink in native payload: {dest}")
+                dest.write_bytes(bundle.read(name))
+                dest.chmod(0o755 if name == "muse_glimmer_batching_worker" else 0o644)
+
+
 class BuildPy(build_py):
     def run(self):
         if not self.editable_mode:
@@ -38,6 +62,9 @@ class BuildPy(build_py):
                 if package.is_dir():
                     shutil.rmtree(package)
         super().run()
+        if (platform.system() == "Linux" and platform.machine() == "x86_64"
+                and os.environ.get("MUSE_INFERENCE_NATIVE_BACKEND", "rocm") == "rocm"):
+            install_seven((root / "python/src" if self.editable_mode else Path(self.build_lib)) / "muse_inference")
         if not self.editable_mode:
             for name in SHARED_DATA:
                 destination = Path(self.build_lib) / "muse_inference" / name
@@ -70,12 +97,19 @@ class SourceDist(sdist):
         self.cuda_stb_dir = None
 
     def run(self):
+        # A GitHub archive includes the complete prebuilt runtime but no submodule.
+        if not self.cuda_stb_dir and (root / "python/src/muse_inference/_vendor/provenance.json").is_file() and os.environ.get("MUSE_INFERENCE_NATIVE_BACKEND", "rocm") == "rocm":
+            self.source = None
+            super().run()
+            return
         self.acquisition = runpy.run_path(str(Path(__file__).parent / "packaging/source.py"))
         self.source = self.acquisition["source_checkout"](all_backends=self.cuda_stb_dir is None)
         super().run()
 
     def make_release_tree(self, base_dir, files):
         super().make_release_tree(base_dir, files)
+        if self.source is None:
+            return
         destination = Path(base_dir) / "third-party/executorch"
         self.acquisition["copy_sources"](self.source, destination)
         if self.cuda_stb_dir:
@@ -113,7 +147,7 @@ class PlatformWheel(bdist_wheel):
 
 metadata = tomllib.loads((root / "pyproject.toml").read_text())
 version = metadata["project"]["version"]
-repository = "https://github.com/meta-models/muse-inference"
+repository = "https://github.com/thanhlove23/muse-inference_7900xtx"
 source_url = f"{repository}/tree/v{version}"
 # Resolve relative README links against the release tag in package metadata.
 readme = (root / "README.md").read_text()
@@ -122,6 +156,7 @@ readme = readme.replace(
 )
 readme = readme.replace('src="img/', f'src="{repository}/raw/v{version}/img/')
 readme = readme.replace("](docs/", f"]({repository}/blob/v{version}/docs/")
+readme = readme.replace("](LICENSE)", f"]({repository}/blob/v{version}/LICENSE)")
 
 
 class EggInfo(egg_info):
@@ -129,7 +164,7 @@ class EggInfo(egg_info):
         # The ROCm wheel ships on GitHub Releases only, under its own local version. Like the
         # build, only Linux reads the backend variable, and the build's environment decides
         # over the tag an sdist saves in its setup.cfg. Source archives stay unlabelled.
-        rocm = platform.system() == "Linux" and os.environ.get("MUSE_INFERENCE_NATIVE_BACKEND") == "rocm"
+        rocm = platform.system() == "Linux" and os.environ.get("MUSE_INFERENCE_NATIVE_BACKEND", "rocm") == "rocm"
         if rocm and "sdist" not in self.distribution.commands:
             self.tag_build = "+" + runpy.run_path(str(root / "packaging/rocm.py"))["LOCAL_VERSION"]
         else:

@@ -17,6 +17,9 @@ from muse_inference.config import load_settings
 ROOT = Path(__file__).resolve().parents[1]
 
 
+pytestmark = pytest.mark.usefixtures("upstream_backends")
+
+
 def test_cuda_compiler_rejects_mixed_toolkits_and_accepts_aliases(tmp_path, monkeypatch):
     select = runpy.run_path(str(ROOT / "packaging/build_native.py"))["cuda_compiler"]
     toolkit = tmp_path / "cuda-13.2"

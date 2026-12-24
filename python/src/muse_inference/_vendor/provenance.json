@@ -4,6 +4,6 @@
   "backend": "rocm",
   "rocm_version": "10.0",
   "gpu_targets": "gfx1100",
-  "distribution": "Muse RDNA3 fork with rolling KV, GPU Mask v2 and v3 HIP kernels",
+  "distribution": "r7(nvfp4) · Seven R4 for gfx1100",
   "ggml_backend_dl": true
 }

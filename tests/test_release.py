@@ -241,13 +241,17 @@ def test_release_jobs_use_stable_hardware_labels():
     for platform, job, key in (("darwin-arm64", "mac", "mac"),
                                ("linux-x86_64-cuda-13_2", "linux", "cuda"),
                                ("linux-x86_64-rocm-10_0", "rocm", "rocm")):
-        entry = platforms[platform]
+        # The upstream dispatcher still defines all three jobs. Only ROCm ships in r7.
+        assert set(platforms) == {"linux-x86_64-rocm-10_0"}
         required = ["self-hosted", platform]
-        assert entry["runner"] == required
+        if job == "rocm":
+            assert platforms[platform]["runner"] == required
+            assert platforms[platform]["workflow"] == "rocm_wheel.yml"
+        filename = {"mac": "mac_wheel.yml", "linux": "linux_wheel.yml", "rocm": "rocm_wheel.yml"}[job]
         source = f"inputs.{key}-hardware-label || vars.MUSE_INFERENCE_{key.upper()}_HARDWARE_LABEL"
         assert coordinator["jobs"][job]["with"]["hardware-label"] == "${{ " + source + " }}"
         assert coordinator["on"]["workflow_dispatch"]["inputs"][f"{key}-hardware-label"]["required"] == "false"
-        workflow = yaml.load((ROOT / ".github/workflows" / entry["workflow"]).read_text(), Loader=yaml.BaseLoader)
+        workflow = yaml.load((ROOT / ".github/workflows" / filename).read_text(), Loader=yaml.BaseLoader)
         assert workflow["on"]["workflow_call"]["inputs"]["hardware-label"]["required"] == "false"
         selector = workflow["jobs"]["build"]["runs-on"]
         assert workflow["jobs"]["test"]["runs-on"] == selector
@@ -624,11 +628,11 @@ def test_release_notes_tell_local_version_users_to_upgrade_from_github(release, 
     assert ("`pip install -U muse-inference` replaces them with the next PyPI release" in note) is github_only
 
 
-def test_rocm_release_row_is_github_only_and_built_from_source():
+def test_seven_release_row_and_upstream_rocm_workflow():
     import yaml
 
     entry = json.loads((ROOT / ".github/release-platforms.json").read_text())["linux-x86_64-rocm-10_0"]
-    assert entry["local_version"] == "rocm10.0.rdna3" and entry["wheel_tag"] == "py3-none-manylinux_2_34_x86_64"
+    assert entry["local_version"] == "rocm10.0.rdna3.r7.nvfp4" and entry["wheel_tag"] == "py3-none-linux_x86_64"
     assert "quickstart" not in entry
     workflow = yaml.load((ROOT / ".github/workflows/rocm_wheel.yml").read_text(), Loader=yaml.BaseLoader)
     steps = workflow["jobs"]["build"]["steps"]
