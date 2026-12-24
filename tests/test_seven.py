@@ -52,6 +52,8 @@ def test_profile_only_applies_to_nvfp4(tmp_path, monkeypatch):
             assert os.environ["MUSE_SPEC_TREE_MAX_CHILDREN"] == "8"
             assert os.environ["MUSE_NV4_GLOBAL_KV"] == "official-v1"
             assert os.environ["MUSE_VISION_DEVICE"] == "cpu"
+            assert os.environ["MUSE_SWA_WMMA"] == "1"
+            assert os.environ["MUSE_DOSA_SPARSE"] == "1"
     assert os.environ["MUSE_SPEC_TREE_TEMP"] == "1.5"
     with zipfile.ZipFile(model, "w") as z:
         z.writestr("program.ptg", "legacy")
@@ -72,7 +74,7 @@ def test_r7_public_cli(tmp_path):
             text=True, capture_output=True, timeout=20,
         )
 
-    assert cli("--version").stdout.strip() == "r7(nvfp4)"
+    assert cli("--version").stdout.strip() == "r8(nvfp4)"
     assert "--variant" not in cli("pull", "--help").stdout
     listing = cli("pull", "--list")
     assert listing.returncode == 0 and "native-nvfp4" in listing.stdout and "int4" not in listing.stdout

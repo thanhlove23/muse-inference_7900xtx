@@ -35,8 +35,8 @@ def install_seven(package):
     """Use only the attested R4 payload, even on a checkout with old build products."""
     archive = root / "packaging/seven-gfx1100.zip"
     with archive.open("rb") as f:
-        if hashlib.file_digest(f, "sha256").hexdigest() != "d5cc63fc2de7608a648cbc69083b43c954e1a792b409fbbd3184a41bd0576ff0":
-            raise ValueError("Seven R4 native payload checksum mismatch")
+        if hashlib.file_digest(f, "sha256").hexdigest() != "3ba4dd054bd64f43df74454a647dc6fd6b0d0c28a6fad294eb956333a54a48ac":
+            raise ValueError("Seven R6 native payload checksum mismatch")
         with zipfile.ZipFile(f) as bundle:
             native = package / "_native"
             native.mkdir(parents=True, exist_ok=True)

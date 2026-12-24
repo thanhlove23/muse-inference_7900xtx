@@ -50,7 +50,7 @@ def linux_runtime(provenance: dict, local: str | None, linux: dict) -> frozenset
             and re.fullmatch(r"gfx[0-9a-z]+(?:;gfx[0-9a-z]+)*", targets)
         ):
             raise ValueError("ROCm wheels require rocm_version and gpu_targets provenance")
-        if local not in (f"rocm{version}", f"rocm{version}.rdna3.r7.nvfp4"):
+        if local not in (f"rocm{version}", f"rocm{version}.rdna3.r7.nvfp4", f"rocm{version}.rdna3.r8.nvfp4"):
             raise ValueError(f"ROCm {version} wheels must carry the local version rocm{version}")
         # A ROCm worker uses the GCC runtime that manylinux_2_34 systems provide.
         return linux["rocm_runtime_libraries"](version) | linux["CXX_RUNTIME_LIBRARIES"]
