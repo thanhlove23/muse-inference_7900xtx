@@ -5,7 +5,7 @@
 
 # The ROCm release the worker is built against; the wheel carries it as its local version.
 ROCM_VERSION = "10.0"
-LOCAL_VERSION = f"rocm{ROCM_VERSION}.rdna3.r9.nvfp4"
+LOCAL_VERSION = f"rocm{ROCM_VERSION}.rdna3.r9.1.nvfp4"
 # The optimized backend targets Navi 31.
 GPU_TARGETS = "gfx1100"
 HIP_FLAGS = "--offload-compress"

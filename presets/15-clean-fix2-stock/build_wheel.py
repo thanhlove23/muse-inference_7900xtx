@@ -9,7 +9,7 @@ import tomllib
 import zipfile
 from pathlib import Path
 
-from restore import here, repo, digest, source
+from restore import digest, here, repo, source
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--native", type=Path, required=True)

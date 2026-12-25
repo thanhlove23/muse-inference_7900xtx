@@ -337,7 +337,7 @@ def test_cuda_video_wheel_must_link_ffmpeg_and_include_its_source_notice(tmp_pat
 
 
 @pytest.mark.parametrize(("backend", "system", "suffix"), [
-    ("rocm", "Linux", "+rocm10.0.rdna3.r9.nvfp4"), ("cuda", "Linux", ""), (None, "Linux", "+rocm10.0.rdna3.r9.nvfp4"),
+    ("rocm", "Linux", "+rocm10.0.rdna3.r9.1.nvfp4"), ("cuda", "Linux", ""), (None, "Linux", "+rocm10.0.rdna3.r9.1.nvfp4"),
     # Only Linux builds read the backend variable; a Mac build stays the Metal wheel.
     ("rocm", "Darwin", ""),
 ])
@@ -512,9 +512,9 @@ def test_installed_package_uses_its_own_shared_resources(tmp_path, mode):
         metadata = Parser().parsestr(archive.read(metadata_name).decode())
         description = metadata.get_payload()
         repository = "https://github.com/thanhlove23/muse-inference_7900xtx"
-        release = metadata["Version"].split("+")[0]
+        release = "r9.1-nvfp4"
         assert description.startswith("# muse-inference")
-        assert f"{repository}/blob/v{release}/docs/seven-r4.md" in description
+        assert f"{repository}/blob/{release}/docs/seven-r4.md" in description
         if platform.system() == "Linux":
             assert wheel.name.endswith("-py3-none-linux_x86_64.whl")
         else:
@@ -523,10 +523,10 @@ def test_installed_package_uses_its_own_shared_resources(tmp_path, mode):
             assert tag in set(mac_platforms((26, 2), "arm64"))
             assert tag in set(mac_platforms((27, 0), "arm64"))
             assert tag not in set(mac_platforms((15, 0), "arm64"))
-        source_url = f"{repository}/tree/v{release}"
+        source_url = f"{repository}/tree/{release}"
         assert f"Repository, {repository}" in metadata.get_all("Project-URL")
         assert f"Source, {source_url}" in metadata.get_all("Project-URL")
-        assert f"/blob/v{release}/default_config.toml" in description
+        assert f"/blob/{release}/default_config.toml" in description
     run([str(python), "-I", "-m", "pip", "install", "--no-index", "--no-deps", str(wheel)])
     if mode == "wheel":
         shutil.rmtree(project)

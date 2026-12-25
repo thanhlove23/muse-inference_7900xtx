@@ -31,7 +31,7 @@ def test_nvfp4_block_repack(tmp_path, role):
         )
 
 
-def test_r9_native_payload():
+def test_r9_1_native_payload():
     path = Path(__file__).resolve().parents[1] / "packaging/seven-gfx1100.zip"
     with zipfile.ZipFile(path) as payload:
         assert len(set(payload.namelist())) == len(payload.infolist()) == 26
@@ -87,7 +87,7 @@ def test_profile_only_applies_to_nvfp4(tmp_path, monkeypatch):
     assert os.environ["MUSE_SPEC_TREE_TEMP"] == "1.5"
 
 
-def test_r9_public_cli(tmp_path):
+def test_r9_1_public_cli(tmp_path):
     """Exercise the packaged entry point independently of the in-process backend mocks."""
     import subprocess
     import sys
@@ -99,7 +99,7 @@ def test_r9_public_cli(tmp_path):
             text=True, capture_output=True, timeout=20,
         )
 
-    assert cli("--version").stdout.strip() == "r9(nvfp4)"
+    assert cli("--version").stdout.strip() == "r9.1(nvfp4)"
     assert "Seven R7 v6" in cli("serve", "--help").stdout
     assert "--variant" not in cli("pull", "--help").stdout
     listing = cli("pull", "--list")

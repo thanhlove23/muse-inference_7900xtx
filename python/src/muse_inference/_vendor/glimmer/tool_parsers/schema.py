@@ -7,20 +7,23 @@
 
 import json
 import math
+import os
 import re
+from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 from itertools import chain
 from time import perf_counter
 
 import regex
-from muse_inference._vendor.llm_server.errors import APIError
-from jsonschema import Draft201909Validator, Draft202012Validator, Draft7Validator
+from jsonschema import Draft7Validator, Draft201909Validator, Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError
 from jsonschema.validators import extend, validator_for
 from referencing import Registry, Resource
 from referencing.exceptions import Unresolvable
-from referencing.jsonschema import DRAFT201909, DRAFT202012, DRAFT7
+from referencing.jsonschema import DRAFT7, DRAFT201909, DRAFT202012
+
+from muse_inference._vendor.llm_server.errors import APIError
 
 
 class ToolOutputError(APIError):
@@ -30,6 +33,41 @@ class ToolOutputError(APIError):
 
 class _ToolWorkLimit(ToolOutputError):
     pass
+
+
+class _InvalidToolJSON(ToolOutputError):
+    pass
+
+
+def _snake_key(key):
+    # Preserve separators and word boundaries, including acronyms like userID.
+    if not re.fullmatch(r"[a-z][a-zA-Z0-9]*", key):
+        return key
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", key).lower()
+
+
+def _normalize_keys(raw, properties):
+    if not properties or raw.keys() <= properties.keys():
+        return raw
+    targets = {}
+    for key in properties:
+        canonical = _snake_key(key)
+        targets[canonical] = key if canonical not in targets else None
+    sources = Counter(map(_snake_key, raw))
+    result = {}
+    for key, value in raw.items():
+        canonical = _snake_key(key)
+        target = targets.get(canonical)
+        if (
+            key not in properties
+            and target is not None
+            and target not in raw
+            and sources[canonical] == 1
+            and ("_" in key) != ("_" in target)
+        ):
+            key = target
+        result[key] = value
+    return result
 
 
 _VALIDATION_BUDGET = ContextVar("muse_tool_validation_budget")
@@ -635,9 +673,11 @@ class ToolSchema:
 
     def coerce_arguments(self, name, raw, *, budget=None):
         budget = budget if budget is not None else ToolOutputBudget()
+        raw = _normalize_keys(raw, self.schema.get("properties", {}))
         variants = chain(
             [self.schema], self._object_variants(self.schema, raw.keys(), budget=budget)
         )
+        fallback = None
         last_error = None
         for index, schema in enumerate(variants):
             if index >= 1024:
@@ -651,10 +691,15 @@ class ToolSchema:
             try:
                 self.validate(name, arguments, budget=budget)
                 return arguments
-            except _ToolWorkLimit:
+            except (_ToolWorkLimit, _InvalidToolJSON):
                 raise
             except ToolOutputError as error:
+                # Still try every variant before falling back to the root coercion.
+                if index == 0:
+                    fallback = arguments
                 last_error = error
+        if fallback is not None and os.getenv("MUSE_STRICT_TOOL_SCHEMA") != "1":
+            return fallback
         raise last_error or ToolOutputError(
             f"Tool {name!r} has no valid argument schema"
         )
@@ -667,7 +712,7 @@ class ToolSchema:
             with budget.activate(self._resolve):
                 error = next(self.validator.iter_errors(arguments), None)
         except (ValueError, RecursionError) as error:
-            raise ToolOutputError(
+            raise _InvalidToolJSON(
                 f"Tool {name!r} returned invalid arguments"
             ) from error
         if error is not None:

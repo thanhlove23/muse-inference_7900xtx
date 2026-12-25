@@ -9,8 +9,8 @@ from importlib.metadata import PackageNotFoundError, version
 from .client import Client
 
 __all__ = ["Client", "__version__"]
-RELEASE_NAME = "r9(nvfp4)"
-__version__ = "0.1.0rc10"
+RELEASE_NAME = "r9.1(nvfp4)"
+__version__ = "0.1.0rc11"
 with contextlib.suppress(PackageNotFoundError):
     # A ROCm wheel adds a local version label, for example 0.1.0rc7+rocm10.0.
     _installed = version("muse-inference")

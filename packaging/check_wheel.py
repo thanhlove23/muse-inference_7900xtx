@@ -19,7 +19,8 @@ import zipfile
 from email.parser import Parser
 from pathlib import Path
 
-SEVEN_SUFFIXES = (".r7.nvfp4", ".r8.nvfp4", ".r9.nvfp4")
+R7_V6_SUFFIXES = (".r9.nvfp4", ".r9.1.nvfp4")
+SEVEN_SUFFIXES = (".r7.nvfp4", ".r8.nvfp4", *R7_V6_SUFFIXES)
 ROOT = Path(__file__).resolve().parents[1]
 LINUX_TAGS = {
     "py3-none-linux_x86_64",
@@ -193,7 +194,7 @@ def check_wheel(wheel: Path) -> None:
             profile = "seven/environment.json"
             if archive.read(f"{package}/{profile}") != (ROOT / "python/src/muse_inference" / profile).read_bytes():
                 raise ValueError("The packaged Seven profile differs from the release profile")
-            if local.endswith(".r9.nvfp4"):
+            if local.endswith(R7_V6_SUFFIXES):
                 hashes = {
                     "libggml-hip.so": "48f8ffac20f82f440958c1370bc5a5873b94e3c0e11a074aef8e86c22a927423",
                     "muse_glimmer_batching_worker": "b3d3879ee7750c83222a5bb0ba589b9c6099f5deb76ecf3542a45d5de13d8318",
@@ -205,6 +206,7 @@ def check_wheel(wheel: Path) -> None:
                 for flag in ("MUSE_V4_GPACK", "MUSE_M510_FUSE", "MUSE_DOSA_V4", "MUSE_FOLDED_V4"):
                     if env.get(flag) != "1":
                         raise ValueError(f"Seven R7 v6 requires {flag}=1")
+                # r9.1 reuses the unchanged r9 native payload and cache namespace.
                 namespace = hashlib.sha256(f"r9(nvfp4):{hashes['libggml-hip.so']}".encode()).hexdigest()
                 if env.get("MUSE_NV4_PREFIX_NAMESPACE") != namespace or any(
                     key.startswith("MUSE_L4") for key in env

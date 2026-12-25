@@ -276,6 +276,7 @@ def test_dflash_bf16_compaction_and_cache(tmp_path, monkeypatch, capsys):
     import json
     import struct
     import zipfile
+
     from muse_inference.dflash_bf16 import (
         SCALAR_TYPE_BFLOAT16,
         SCALAR_TYPE_FLOAT,
@@ -458,6 +459,7 @@ def test_vram_auto_context_sizing(tmp_path, monkeypatch, capsys):
 def test_native_vision_multi_image_limit():
     import base64
     import inspect
+
     from muse_inference._vendor.glimmer.serve import _normalize_image_request
     from muse_inference._vendor.llm_server.errors import APIError
     from muse_inference._vendor.llm_server.protocol import ChatCompletionRequest
@@ -488,6 +490,7 @@ def test_native_vision_multi_image_limit():
 
 def test_hud_average_excludes_idle_time():
     from types import SimpleNamespace
+
     from muse_inference._vendor.llm_server.hud.terminal import render
 
     metrics = Metrics()

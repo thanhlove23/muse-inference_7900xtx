@@ -1,21 +1,23 @@
-# muse-inference · r9(nvfp4)
+# muse-inference · r9.1(nvfp4)
 
 [한국어](#한국어) · [English](#english)
+
+툴 호출에서 유일하게 대응하는 `snake_case` ↔ `camelCase` 키를 정규화하고, 스키마 오류는 에이전트가 스스로 수정하도록 전달합니다(`MUSE_STRICT_TOOL_SCHEMA=1`이면 기존처럼 502로 차단).
 
 <a id="quickstart"></a>
 ## 설치 및 업그레이드 · Install or upgrade
 
 Linux x86-64 · RX 7900 XTX · ROCm 10.x · Python 3.11+ · Bash
 
-가상환경을 활성화한 뒤 실행하세요. r8 사용자도 같은 명령으로 업그레이드할 수 있습니다.
+가상환경을 활성화한 뒤 실행하세요. r8·r9 사용자도 같은 명령으로 업그레이드할 수 있습니다.
 기존 NVFP4 모델은 검증 후 재사용하고 서버는 새 버전으로 다시 시작하세요.
 
-Activate your virtual environment first. The same commands upgrade r8 and reuse verified NVFP4 weights.
+Activate your virtual environment first. The same commands upgrade r8 or r9 and reuse verified NVFP4 weights.
 Restart the server to load the new engine.
 
 ```bash
-wheel=muse_inference-0.1.0rc10+rocm10.0.rdna3.r9.nvfp4-py3-none-linux_x86_64.whl
-curl -fL "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r9-nvfp4/${wheel/+/.}" -o "$wheel"
+wheel=muse_inference-0.1.0rc11+rocm10.0.rdna3.r9.1.nvfp4-py3-none-linux_x86_64.whl
+curl -fL "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r9.1-nvfp4/${wheel/+/.}" -o "$wheel"
 python -m pip install --upgrade "./$wheel"
 muse-inference pull glimmer
 muse-inference serve
@@ -35,7 +37,7 @@ Seven R7 v6(`48f8ffac20`)으로 텍스트와 이미지 입력을 처리하고 Op
 Linux x86-64, RX 7900 XTX 24 GB, ROCm 10.x(HIP 및 gfx1100용 rocBLAS), Python 3.11 이상이 필요합니다.
 glibc 2.44 이상과 `GLIBCXX_3.4.32`를 지원하는 libstdc++, 디스크 여유 공간 50 GB 이상을 준비하세요.
 
-[r9(nvfp4) 릴리스](https://github.com/thanhlove23/muse-inference_7900xtx/releases/tag/r9-nvfp4)에서 휠을 받습니다. 상단 명령은 GitHub에서 바뀐 파일명의 `+`를 복원합니다. 빈 폴더에서 Python 가상환경을 활성화한 뒤 실행하세요.
+[r9.1(nvfp4) 릴리스](https://github.com/thanhlove23/muse-inference_7900xtx/releases/tag/r9.1-nvfp4)에서 휠을 받습니다. 상단 명령은 GitHub에서 바뀐 파일명의 `+`를 복원합니다. 빈 폴더에서 Python 가상환경을 활성화한 뒤 실행하세요.
 
 [설치 및 업그레이드 명령](#quickstart)
 
@@ -154,7 +156,7 @@ The Seven R7 v6 engine (`48f8ffac20`) accepts text and images through an OpenAI-
 - **System** — Linux x86-64, glibc 2.44 or later, and libstdc++ with `GLIBCXX_3.4.32` support
 - **Runtime** — Python 3.11 or later and ROCm 10.x with HIP and rocBLAS for gfx1100
 
-Activate a Python virtual environment in an empty directory. The commands above download the [r9(nvfp4) wheel](https://github.com/thanhlove23/muse-inference_7900xtx/releases/tag/r9-nvfp4) and restore the `+` in its filename for pip.
+Activate a Python virtual environment in an empty directory. The commands above download the [r9.1(nvfp4) wheel](https://github.com/thanhlove23/muse-inference_7900xtx/releases/tag/r9.1-nvfp4) and restore the `+` in its filename for pip.
 
 [Install or upgrade commands](#quickstart)
 

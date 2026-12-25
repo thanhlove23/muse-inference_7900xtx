@@ -146,17 +146,17 @@ class PlatformWheel(bdist_wheel):
 
 
 metadata = tomllib.loads((root / "pyproject.toml").read_text())
-version = metadata["project"]["version"]
+release_tag = metadata["tool"]["muse-inference"]["release-tag"]
 repository = "https://github.com/thanhlove23/muse-inference_7900xtx"
-source_url = f"{repository}/tree/v{version}"
+source_url = f"{repository}/tree/{release_tag}"
 # Resolve relative README links against the release tag in package metadata.
 readme = (root / "README.md").read_text()
 readme = readme.replace(
-    "(default_config.toml)", f"({repository}/blob/v{version}/default_config.toml)"
+    "(default_config.toml)", f"({repository}/blob/{release_tag}/default_config.toml)"
 )
-readme = readme.replace('src="img/', f'src="{repository}/raw/v{version}/img/')
-readme = readme.replace("](docs/", f"]({repository}/blob/v{version}/docs/")
-readme = readme.replace("](LICENSE)", f"]({repository}/blob/v{version}/LICENSE)")
+readme = readme.replace('src="img/', f'src="{repository}/raw/{release_tag}/img/')
+readme = readme.replace("](docs/", f"]({repository}/blob/{release_tag}/docs/")
+readme = readme.replace("](LICENSE)", f"]({repository}/blob/{release_tag}/LICENSE)")
 
 
 class EggInfo(egg_info):

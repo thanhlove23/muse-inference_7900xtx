@@ -83,13 +83,21 @@ def pypi_platforms() -> dict:
     return {name: entry for name, entry in platforms().items() if not entry.get("local_version")}
 
 
+def release_ref(version: str) -> str:
+    metadata = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    if version != metadata["project"]["version"]:
+        raise ValueError("Tag and package version differ")
+    config = metadata.get("tool", {}).get("muse-inference", {})
+    return "refs/tags/" + config.get("release-tag", f"v{version}")
+
+
 def context() -> dict:
     version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
     commit = command("git", "-C", str(ROOT), "rev-parse", "HEAD")
     if os.environ.get("GITHUB_SHA", commit) != commit:
         raise ValueError("Checkout differs from the workflow's source commit")
     ref = os.environ.get("GITHUB_REF", "")
-    if ref.startswith("refs/tags/") and ref != f"refs/tags/v{version}":
+    if ref.startswith("refs/tags/") and ref != release_ref(version):
         raise ValueError("Tag and package version differ")
     pin = command("git", "-C", str(ROOT), "ls-tree", "HEAD", "third-party/executorch").split()
     if len(pin) != 4 or pin[:2] != ["160000", "commit"]:
@@ -218,7 +226,7 @@ def collect(source: Path, destination: Path, verify_attestations: bool) -> None:
 
 
 def require_tag(manifest: dict) -> None:
-    if manifest["ref"] != f"refs/tags/v{manifest['version']}":
+    if manifest["ref"] != release_ref(manifest["version"]):
         raise ValueError("Publishing requires the matching version tag")
 
 
@@ -299,12 +307,12 @@ def github_release(directory: Path) -> None:
         flags = ["--prerelease"] if Version(manifest["version"]).is_prerelease else []
         if not existing:
             command("gh", "release", "create", tag, "--repo", repo, "--verify-tag", "--draft", *flags,
-                    "--title", "r9(nvfp4)", "--notes-file", str(body))
+                    "--title", "r9.1(nvfp4)", "--notes-file", str(body))
         assets = [f"{directory / w['filename']}#{w['platform']} prebuilt wheel" for w in manifest["wheels"]]
         command("gh", "release", "upload", tag, "--repo", repo, *assets, str(directory / "SHA256SUMS"), "--clobber")
         verify_release_assets(directory, repo, tag, filenames)
         command("gh", "release", "edit", tag, "--repo", repo, "--draft=false", *flags,
-                "--title", "r9(nvfp4)", "--notes-file", str(body))
+                "--title", "r9.1(nvfp4)", "--notes-file", str(body))
 
 
 def main() -> None:

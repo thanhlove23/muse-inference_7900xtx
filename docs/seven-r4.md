@@ -1,18 +1,18 @@
-# r9(nvfp4) · Seven R7 v6 배포 구성
+# r9.1(nvfp4) · Seven R7 v6 배포 구성
 
 ## 설치 및 업그레이드 · Install or upgrade
 
 Linux x86-64 · RX 7900 XTX · ROCm 10.x · Python 3.11+ · Bash
 
-가상환경을 활성화한 뒤 실행하세요. r8 사용자도 같은 명령으로 업그레이드할 수 있습니다.
+가상환경을 활성화한 뒤 실행하세요. r8·r9 사용자도 같은 명령으로 업그레이드할 수 있습니다.
 기존 NVFP4 모델은 검증 후 재사용하고 서버는 새 버전으로 다시 시작하세요.
 
-Activate your virtual environment first. The same commands upgrade r8 and reuse verified NVFP4 weights.
+Activate your virtual environment first. The same commands upgrade r8 or r9 and reuse verified NVFP4 weights.
 Restart the server to load the new engine.
 
 ```bash
-wheel=muse_inference-0.1.0rc10+rocm10.0.rdna3.r9.nvfp4-py3-none-linux_x86_64.whl
-curl -fL "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r9-nvfp4/${wheel/+/.}" -o "$wheel"
+wheel=muse_inference-0.1.0rc11+rocm10.0.rdna3.r9.1.nvfp4-py3-none-linux_x86_64.whl
+curl -fL "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r9.1-nvfp4/${wheel/+/.}" -o "$wheel"
 python -m pip install --upgrade "./$wheel"
 muse-inference pull glimmer
 muse-inference serve
@@ -40,7 +40,7 @@ All seven SHA-256 checks matched bit for bit across the tested lengths. This bui
 기본 배포 대상은 Linux x86-64, ROCm 10.x, gfx1100입니다. Python 패키지에는 사전 빌드한
 네이티브 워커, HIP 커널, CPU 백엔드, 토크나이저, 그래프와 변환용 오프셋이 들어 있습니다.
 모델 가중치는 포함하지 않습니다. PyPI의 다른 배포판과 구분하려면 설치 후
-`muse-inference --version`에서 `r9(nvfp4)`를 확인하세요. pip 패키지 버전은 `0.1.0rc10+rocm10.0.rdna3.r9.nvfp4`입니다.
+`muse-inference --version`에서 `r9.1(nvfp4)`를 확인하세요. pip 패키지 버전은 `0.1.0rc11+rocm10.0.rdna3.r9.1.nvfp4`입니다.
 
 `libggml-hip.so` SHA-256은 `48f8ffac20f82f440958c1370bc5a5873b94e3c0e11a074aef8e86c22a927423`입니다.
 워커 `muse_glimmer_batching_worker`의 SHA-256은 `b3d3879ee7750c83222a5bb0ba589b9c6099f5deb76ecf3542a45d5de13d8318`입니다.
