@@ -671,9 +671,7 @@ class ToolSchema:
                     parts + [variant], groups[1:], keys, seen, budget=budget
                 )
 
-    def coerce_arguments(self, name, raw, *, budget=None):
-        budget = budget if budget is not None else ToolOutputBudget()
-        raw = _normalize_keys(raw, self.schema.get("properties", {}))
+    def _try_variants(self, name, raw, *, budget):
         variants = chain(
             [self.schema], self._object_variants(self.schema, raw.keys(), budget=budget)
         )
@@ -690,7 +688,7 @@ class ToolSchema:
             }
             try:
                 self.validate(name, arguments, budget=budget)
-                return arguments
+                return arguments, None
             except (_ToolWorkLimit, _InvalidToolJSON):
                 raise
             except ToolOutputError as error:
@@ -698,11 +696,21 @@ class ToolSchema:
                 if index == 0:
                     fallback = arguments
                 last_error = error
-        if fallback is not None and os.getenv("MUSE_STRICT_TOOL_SCHEMA") != "1":
-            return fallback
-        raise last_error or ToolOutputError(
-            f"Tool {name!r} has no valid argument schema"
-        )
+        return fallback, last_error
+
+    def coerce_arguments(self, name, raw, *, budget=None):
+        budget = budget if budget is not None else ToolOutputBudget()
+        arguments, error = self._try_variants(name, raw, budget=budget)
+        if error is None:
+            return arguments
+
+        # An alias can select a different branch, so exhaust the original keys first.
+        normalized = _normalize_keys(raw, self.schema.get("properties", {}))
+        if normalized != raw:
+            arguments, error = self._try_variants(name, normalized, budget=budget)
+        if error is not None and os.getenv("MUSE_STRICT_TOOL_SCHEMA") == "1":
+            raise error
+        return arguments
 
     def validate(self, name, arguments, *, budget=None):
         budget = budget if budget is not None else ToolOutputBudget()

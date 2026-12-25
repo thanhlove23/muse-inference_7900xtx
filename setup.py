@@ -32,11 +32,11 @@ SHARED_DATA = (
 
 
 def install_seven(package):
-    """Use only the attested R7 v6 payload, even on a checkout with old build products."""
+    """Use only the attested R7 v7 payload, even on a checkout with old build products."""
     archive = root / "packaging/seven-gfx1100.zip"
     with archive.open("rb") as f:
-        if hashlib.file_digest(f, "sha256").hexdigest() != "512c1b594d985f388edd8eb13ef17bf5e2a6ed002ef9a119ab778afc82cb877f":
-            raise ValueError("Seven R7 v6 native payload checksum mismatch")
+        if hashlib.file_digest(f, "sha256").hexdigest() != "f6b23ad23701f786330d8880f065c92352f33d3aa0ed5ec86747c4dcd41a657a":
+            raise ValueError("Seven R7 v7 native payload checksum mismatch")
         with zipfile.ZipFile(f) as bundle:
             native = package / "_native"
             native.mkdir(parents=True, exist_ok=True)

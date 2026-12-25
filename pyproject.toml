@@ -8,8 +8,8 @@ backend-path = ["build_backend"]
 
 [project]
 name = "muse-inference"
-version = "0.1.0rc11"
-description = "r9.1(nvfp4) Seven R7 v6 AMD RDNA3 (RX 7900 XTX / gfx1100) fork of muse-inference for running Meta's Muse Glimmer locally"
+version = "0.1.0rc12"
+description = "r9.2(nvfp4) Seven R7 v7 AMD RDNA3 (RX 7900 XTX / gfx1100) fork of muse-inference for running Meta's Muse Glimmer locally"
 dynamic = ["readme", "urls"]
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -36,7 +36,7 @@ dev = ["pytest>=8,<10", "build>=1.2,<2", "setuptools>=77", "wheel>=0.45", "ruff>
 muse-inference = "muse_inference.cli:main"
 
 [tool.muse-inference]
-release-tag = "r9.1-nvfp4"
+release-tag = "r9.2-nvfp4"
 macos-deployment-target = "26.2"
 
 [tool.setuptools.packages.find]

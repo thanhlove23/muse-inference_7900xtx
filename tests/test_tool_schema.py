@@ -15,6 +15,27 @@ def default_mode(monkeypatch):
     monkeypatch.delenv("MUSE_STRICT_TOOL_SCHEMA", raising=False)
 
 
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize(
+    "constraint",
+    [
+        {
+            "oneOf": [
+                {"required": ["user_id"], "properties": {"user_id": {"type": "string"}}},
+                {"required": ["userId"]},
+            ]
+        },
+        {"patternProperties": {"^user_id$": {"type": "string"}}, "required": ["user_id"]},
+    ],
+    ids=["oneOf", "patternProperties"],
+)
+def test_valid_original_key_precedes_alias(monkeypatch, strict, constraint):
+    if strict:
+        monkeypatch.setenv("MUSE_STRICT_TOOL_SCHEMA", "1")
+    schema = ToolSchema({"properties": {"userId": {"type": "integer"}}, **constraint})
+    assert schema.coerce_arguments("edit", {"user_id": "003"}) == {"user_id": "003"}
+
+
 def test_keys_normalized_before_coercion(monkeypatch):
     monkeypatch.setenv("MUSE_STRICT_TOOL_SCHEMA", "1")
     properties = {

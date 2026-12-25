@@ -337,7 +337,7 @@ def test_cuda_video_wheel_must_link_ffmpeg_and_include_its_source_notice(tmp_pat
 
 
 @pytest.mark.parametrize(("backend", "system", "suffix"), [
-    ("rocm", "Linux", "+rocm10.0.rdna3.r9.1.nvfp4"), ("cuda", "Linux", ""), (None, "Linux", "+rocm10.0.rdna3.r9.1.nvfp4"),
+    ("rocm", "Linux", "+rocm10.0.rdna3.r9.2.nvfp4"), ("cuda", "Linux", ""), (None, "Linux", "+rocm10.0.rdna3.r9.2.nvfp4"),
     # Only Linux builds read the backend variable; a Mac build stays the Metal wheel.
     ("rocm", "Darwin", ""),
 ])
@@ -512,7 +512,7 @@ def test_installed_package_uses_its_own_shared_resources(tmp_path, mode):
         metadata = Parser().parsestr(archive.read(metadata_name).decode())
         description = metadata.get_payload()
         repository = "https://github.com/thanhlove23/muse-inference_7900xtx"
-        release = "r9.1-nvfp4"
+        release = "r9.2-nvfp4"
         assert description.startswith("# muse-inference")
         assert f"{repository}/blob/{release}/docs/seven-r4.md" in description
         if platform.system() == "Linux":

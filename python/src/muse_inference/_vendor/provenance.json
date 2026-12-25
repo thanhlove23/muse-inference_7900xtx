@@ -4,6 +4,6 @@
   "backend": "rocm",
   "rocm_version": "10.0",
   "gpu_targets": "gfx1100",
-  "distribution": "r9.1(nvfp4) · Seven R7 v6 for gfx1100",
+  "distribution": "r9.2(nvfp4) · Seven R7 v7 for gfx1100",
   "ggml_backend_dl": true
 }

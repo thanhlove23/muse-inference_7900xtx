@@ -1,4 +1,4 @@
-"""CPU checks against Seven R7 v6's native block and server contracts."""
+"""CPU checks against Seven R7 v7's native block and server contracts."""
 
 import hashlib
 import io
@@ -31,7 +31,7 @@ def test_nvfp4_block_repack(tmp_path, role):
         )
 
 
-def test_r9_1_native_payload():
+def test_r9_2_native_payload():
     path = Path(__file__).resolve().parents[1] / "packaging/seven-gfx1100.zip"
     with zipfile.ZipFile(path) as payload:
         assert len(set(payload.namelist())) == len(payload.infolist()) == 26
@@ -39,13 +39,13 @@ def test_r9_1_native_payload():
             assert info.date_time == (1980, 1, 1, 0, 0, 0)
             data = payload.read(info)
             content = info.filename.lower().encode() + data.lower()
-            for marker in (b"ddtree", b"muse_l4", b"calib-buffer"):
+            for marker in (b"ddtree", b"muse_l4", b"calib-buffer", b"expanded_part", b"r7l4"):
                 assert marker not in content, info.filename
         assert hashlib.sha256(payload.read("libggml-hip.so")).hexdigest() == (
-            "48f8ffac20f82f440958c1370bc5a5873b94e3c0e11a074aef8e86c22a927423"
+            "890f29845582855279349c6dd10385771ca3632d73a3acf5c1e602a316234a54"
         )
         assert hashlib.sha256(payload.read("muse_glimmer_batching_worker")).hexdigest() == (
-            "b3d3879ee7750c83222a5bb0ba589b9c6099f5deb76ecf3542a45d5de13d8318"
+            "403ccd7d1d621ef09d3314a59b80935cd561dcc626245d310e546ea119df014e"
         )
 
 
@@ -74,20 +74,21 @@ def test_profile_only_applies_to_nvfp4(tmp_path, monkeypatch):
             assert os.environ["MUSE_VISION_DEVICE"] == "cpu"
             assert os.environ["MUSE_SWA_WMMA"] == "1"
             assert os.environ["MUSE_DOSA_SPARSE"] == "1"
-            for flag in ("MUSE_V4_GPACK", "MUSE_M510_FUSE", "MUSE_DOSA_V4", "MUSE_FOLDED_V4"):
+            for flag in ("MUSE_V4_GPACK", "MUSE_M510_FUSE", "MUSE_DOSA_V4", "MUSE_FOLDED_V4",
+                         "MUSE_DOWN_PREFETCH", "MUSE_DOSA_V5"):
                 assert os.environ[flag] == "1"
             assert os.environ["MUSE_NV4_PREFIX_NAMESPACE"] == (
-                "e59c1a8b719f2f186e2848821c816557df93e95e0bd678f2abf8c64a4b73aa4f"
+                "0a952435c05b375fe6813495dbf9c08d5770b395f24868f535dbdf83bbe5d07d"
             )
     assert os.environ["MUSE_SPEC_TREE_TEMP"] == "1.5"
     with zipfile.ZipFile(model, "w") as z:
         z.writestr("program.ptg", "legacy")
-    with pytest.raises(ValueError, match="Only Seven R7 v6 NVFP4"), glimmer.serving_environment(model):
+    with pytest.raises(ValueError, match="Only Seven R7 v7 NVFP4"), glimmer.serving_environment(model):
         pytest.fail("legacy model accepted")
     assert os.environ["MUSE_SPEC_TREE_TEMP"] == "1.5"
 
 
-def test_r9_1_public_cli(tmp_path):
+def test_r9_2_public_cli(tmp_path):
     """Exercise the packaged entry point independently of the in-process backend mocks."""
     import subprocess
     import sys
@@ -99,8 +100,8 @@ def test_r9_1_public_cli(tmp_path):
             text=True, capture_output=True, timeout=20,
         )
 
-    assert cli("--version").stdout.strip() == "r9.1(nvfp4)"
-    assert "Seven R7 v6" in cli("serve", "--help").stdout
+    assert cli("--version").stdout.strip() == "r9.2(nvfp4)"
+    assert "Seven R7 v7" in cli("serve", "--help").stdout
     assert "--variant" not in cli("pull", "--help").stdout
     listing = cli("pull", "--list")
     assert listing.returncode == 0 and "native-nvfp4" in listing.stdout and "int4" not in listing.stdout
@@ -111,4 +112,4 @@ def test_r9_1_public_cli(tmp_path):
         archive.writestr("nvfp4-contract.json", "{}")
         archive.writestr("program.ptg", "legacy")
     rejected = cli("serve", "--model", str(fake))
-    assert rejected.returncode == 1 and "Only Seven R7 v6 NVFP4" in rejected.stderr
+    assert rejected.returncode == 1 and "Only Seven R7 v7 NVFP4" in rejected.stderr

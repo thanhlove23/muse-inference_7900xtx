@@ -6,8 +6,8 @@
     ],
     "workflow": "rocm_wheel.yml",
     "wheel_tag": "py3-none-linux_x86_64",
-    "local_version": "rocm10.0.rdna3.r9.1.nvfp4",
-    "description": "r9.1(nvfp4) · Seven R7 v6",
+    "local_version": "rocm10.0.rdna3.r9.2.nvfp4",
+    "description": "r9.2(nvfp4) · Seven R7 v7",
     "requirements": "Linux x86-64, Python 3.11+, glibc 2.44+, GLIBCXX_3.4.32, RX 7900 XTX (gfx1100), ROCm 10.x with gfx1100 rocBLAS. Allow 50 GB for the Hub cache and local conversion."
   }
 }

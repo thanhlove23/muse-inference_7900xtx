@@ -1,19 +1,19 @@
-# Releasing muse-inference · r9.1(nvfp4)
+# Releasing muse-inference · r9.2(nvfp4)
 
-This release uses a manual GitHub release with tag `r9.1-nvfp4` and title
-`r9.1(nvfp4)`. The upstream multi-platform workflows in this checkout do
-not build the Seven R7 v6 release. Do not use a `v*` tag for this procedure.
+This release uses a manual GitHub release with tag `r9.2-nvfp4` and title
+`r9.2(nvfp4)`. The upstream multi-platform workflows in this checkout do
+not build the Seven R7 v7 release. Do not use a `v*` tag for this procedure.
 
-Build the Linux x86-64 wheel from a clean checkout with `python -m build --wheel`.
-Run `python packaging/check_wheel.py --install dist/muse_inference-0.1.0rc11+rocm10.0.rdna3.r9.1.nvfp4-py3-none-linux_x86_64.whl` and install the
+Build the Linux x86-64 wheel from a clean checkout with `python3 -m build --wheel`.
+Run `python3 packaging/check_wheel.py --install dist/muse_inference-0.1.0rc12+rocm10.0.rdna3.r9.2.nvfp4-py3-none-linux_x86_64.whl` and install the
 wheel in an isolated environment on the [supported GPU](../README.md).
 Run `muse-inference pull glimmer` and verify the installed wheel with
-`python packaging/smoke_wheel.py --format ptn --model /absolute/path/to/model.ptn --native-device gpu`.
+`python3 packaging/smoke_wheel.py --format ptn --model /absolute/path/to/model.ptn --native-device gpu`.
 Keep `dflash2.ptn` next to the converted model.
 
 Attach the tested wheel, the source ZIP from the same commit and
 `SHA256SUMS`. Verify all three assets before publishing. Model weights
-are downloaded separately by the CLI. See [Seven R7 v6](../docs/seven-r4.md).
+are downloaded separately by the CLI. See [Seven R7 v7](../docs/seven-r4.md).
 
 ---
 

@@ -588,7 +588,7 @@ def check_seven_gpu(*, downloading: bool = False) -> None:
     if downloading and "gfx1100" in visible:
         return
     raise ValueError(
-        f"Seven R7 v6 requires gfx1100 (RX 7900 XTX). Visible GPU architectures: {', '.join(sorted(visible))}. "
+        f"Seven R7 v7 requires gfx1100 (RX 7900 XTX). Visible GPU architectures: {', '.join(sorted(visible))}. "
         "Use ROCR_VISIBLE_DEVICES to select a gfx1100 GPU."
     )
 
@@ -776,7 +776,7 @@ def require_seven_model(model: Path) -> None:
     from .resources import seven_only
 
     if seven_only() and not is_seven_model(model):
-        raise ValueError("Only Seven R7 v6 NVFP4 is supported. Run muse-inference pull glimmer.")
+        raise ValueError("Only Seven R7 v7 NVFP4 is supported. Run muse-inference pull glimmer.")
 
 
 @contextlib.contextmanager
@@ -806,14 +806,14 @@ def build_app(model: Path, settings: Settings, *, api_dialect: str, evict_idle_s
     require_seven_model(model)
     if is_seven_model(model):
         if installed_backend() != "rocm" or settings.native_device == "cpu":
-            raise ValueError("Seven R7 v6 requires ROCm and a gfx1100 GPU")
+            raise ValueError("Seven R7 v7 requires ROCm and a gfx1100 GPU")
         check_seven_gpu()
         if settings.concurrency != 1 or settings.native_kv_storage != "fp16":
-            raise ValueError("Seven R7 v6 requires concurrency 1 and native FP16 KV storage")
+            raise ValueError("Seven R7 v7 requires concurrency 1 and native FP16 KV storage")
         if not (native_dir() / "libmuse_nv4_connected.so").is_file():
-            raise ValueError("Seven R7 v6 engine missing. Reinstall the RDNA3 package.")
+            raise ValueError("Seven R7 v7 engine missing. Reinstall the RDNA3 package.")
         settings = settings.model_copy(update={"native_device": "gpu"})
-        print("Seven R7 v6 (48f8ffac20): NVFP4 / gfx1100 / global NVFP4 KV / rolling FP16", file=sys.stderr)
+        print("Seven R7 v7 (890f298455): NVFP4 / gfx1100 / global NVFP4 KV / rolling FP16", file=sys.stderr)
     if model.suffix == ".ptn" and not native_serving_supported():
         raise ValueError("This installation cannot serve .ptn models: its worker lacks ExecuTorch's native backend.")
     if model.suffix == ".ptn" and platform.system() == "Linux":
