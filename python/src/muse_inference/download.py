@@ -216,7 +216,7 @@ def _check_servable(model: str, export: str) -> None:
 def missing_model_hint() -> str:
     """What serve asks for when no model is set or pulled: this build's catalog route or a local model."""
     if installed_backend() == "rocm":
-        return "Only Seven R6 NVFP4 is supported. Run muse-inference pull glimmer."
+        return "Only Seven R7 v6 NVFP4 is supported. Run muse-inference pull glimmer."
     return "Run muse-inference pull glimmer or pass --model /path/to/model.pte."
 
 
@@ -326,18 +326,18 @@ def _pull_seven(source: ModelSource, force: bool) -> Path:
                 raise ValueError(f"Unexpected link in Seven export: {dst}")
             expected = source.sha256[name]
             if not force and dst.is_file() and _sha256(dst) == expected:
-                print(f"Verified cached Seven R6 {name}", flush=True)
+                print(f"Verified cached Seven R7 v6 {name}", flush=True)
                 continue
             filename, digest = SEVEN_INPUTS[name]
             print(f"Fetching and verifying {filename}", flush=True)
             raw = Path(hf_hub_download(source.repo_id, filename, revision=source.revision, force_download=force))
             if _sha256(raw) != digest:
                 raise ValueError(f"SHA-256 mismatch for {filename}. Retry with --force.")
-            print(f"Preparing Seven R6 {name} ...", flush=True)
+            print(f"Preparing Seven R7 v6 {name} ...", flush=True)
             result = Path(scratch) / dst.name
             builders[name](raw, result)
             if _sha256(result) != expected:
-                raise ValueError(f"Seven R6 conversion failed SHA-256 verification: {name}")
+                raise ValueError(f"Seven R7 v6 conversion failed SHA-256 verification: {name}")
             dst.parent.mkdir(exist_ok=True)
             result.replace(dst)
     model = root / "model.ptn"

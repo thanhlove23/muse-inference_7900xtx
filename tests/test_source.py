@@ -382,7 +382,7 @@ def test_the_build_environment_alone_decides_the_rocm_local_version(acquisition,
     # Whatever tag a setup.cfg saved, the environment of the build from the archive decides.
     for saved in ("", "+rocm10.0"):
         config.write_text(f"[egg_info]\ntag_build = {saved}\ntag_date = 0\n")
-        for index, (environment, suffix) in enumerate(((rocm, "+rocm10.0.rdna3.r7.nvfp4"), (plain, "+rocm10.0.rdna3.r7.nvfp4"), (dict(plain, MUSE_INFERENCE_NATIVE_BACKEND="cuda"), ""))):
+        for index, (environment, suffix) in enumerate(((rocm, "+rocm10.0.rdna3.r9.nvfp4"), (plain, "+rocm10.0.rdna3.r9.nvfp4"), (dict(plain, MUSE_INFERENCE_NATIVE_BACKEND="cuda"), ""))):
             base = tmp_path / f"egg-base-{len(saved)}-{index}"
             base.mkdir()
             linux_setup(project, environment, "egg_info", "--egg-base", str(base))

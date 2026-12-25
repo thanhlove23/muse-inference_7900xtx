@@ -1,12 +1,50 @@
-# r8(nvfp4) · Seven R6 배포 구성
+# r9(nvfp4) · Seven R7 v6 배포 구성
+
+## 설치 및 업그레이드 · Install or upgrade
+
+Linux x86-64 · RX 7900 XTX · ROCm 10.x · Python 3.11+ · Bash
+
+가상환경을 활성화한 뒤 실행하세요. r8 사용자도 같은 명령으로 업그레이드할 수 있습니다.
+기존 NVFP4 모델은 검증 후 재사용하고 서버는 새 버전으로 다시 시작하세요.
+
+Activate your virtual environment first. The same commands upgrade r8 and reuse verified NVFP4 weights.
+Restart the server to load the new engine.
+
+```bash
+wheel=muse_inference-0.1.0rc10+rocm10.0.rdna3.r9.nvfp4-py3-none-linux_x86_64.whl
+curl -fL "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r9-nvfp4/${wheel/+/.}" -o "$wheel"
+python -m pip install --upgrade "./$wheel"
+muse-inference pull glimmer
+muse-inference serve
+```
+
+## Seven R7 v6 실측 · Measurements · `48f8ffac20`
+
+단문에서 R7 기준 대비 검증 시간은 **37.52 → 33.09 ms/verify (-11.81%)**, 처리량은 **97.26 → 110.29 tok/s (+13.40%)**였습니다.
+아래 증감률은 v5 대비입니다. 모든 요청은 캐시 재사용 없이 측정했고 11K 디코드 수치는 제공되지 않았습니다.
+전 구간에서 SHA-256이 7/7 비트 단위로 일치했습니다. C1/H1 안정화를 포함하며 링버퍼와 수집 훅은 없습니다.
+
+On short prompts, verification time fell from **37.52 to 33.09 ms/verify (-11.81%)** and throughput rose from **97.26 to 110.29 tok/s (+13.40%)** against the R7 baseline.
+The table compares uncached runs with v5. No 11K decode rate was reported.
+All seven SHA-256 checks matched bit for bit across the tested lengths. This build includes C1/H1 stabilization and has no ring buffer or collection hooks.
+
+| Input | Tokens | Cached | Prefill (tok/s) | Decode (tok/s) | Min free VRAM (MiB) |
+|---|---:|---:|---:|---:|---:|
+| 11K | 11,072 | 0 | 1,378.30 (+4.28%) | — | 3,060.98 |
+| 65K | 65,536 | 0 | 1,232.80 (+4.04%) | 149.20 (+7.34%) | 3,019.01 |
+| 131K | 130,752 | 0 | 1,169.80 (+4.32%) | 155.30 (+9.37%) | 3,018.97 |
+| 262K | 261,824 | 0 | 1,111.50 (+4.60%) | 151.10 (+15.52%) | 2,996.79 |
+
+## 배포 구성
 
 기본 배포 대상은 Linux x86-64, ROCm 10.x, gfx1100입니다. Python 패키지에는 사전 빌드한
 네이티브 워커, HIP 커널, CPU 백엔드, 토크나이저, 그래프와 변환용 오프셋이 들어 있습니다.
 모델 가중치는 포함하지 않습니다. PyPI의 다른 배포판과 구분하려면 설치 후
-`muse-inference --version`에서 `r8(nvfp4)`를 확인하세요. pip 패키지 버전은 `0.1.0rc9+rocm10.0.rdna3.r8.nvfp4`입니다.
+`muse-inference --version`에서 `r9(nvfp4)`를 확인하세요. pip 패키지 버전은 `0.1.0rc10+rocm10.0.rdna3.r9.nvfp4`입니다.
 
-수정판의 `libggml-hip.so` SHA-256은 `cc00e0ff96409ae902b4fae3ea8c0e095acc95c0e7bbcc5a3467441285f22805`입니다.
-R6는 R4의 모델 그래프와 변환 형식을 유지하므로 기존 `native-nvfp4-r4` 모델 디렉터리를 재사용합니다.
+`libggml-hip.so` SHA-256은 `48f8ffac20f82f440958c1370bc5a5873b94e3c0e11a074aef8e86c22a927423`입니다.
+워커 `muse_glimmer_batching_worker`의 SHA-256은 `b3d3879ee7750c83222a5bb0ba589b9c6099f5deb76ecf3542a45d5de13d8318`입니다.
+R7 v6는 R4의 모델 그래프와 변환 형식을 유지하므로 기존 `native-nvfp4-r4` 모델 디렉터리를 재사용합니다.
 이전 엔진에서 만든 프리픽스 캐시는 새 네임스페이스로 분리합니다.
 
 ## 다운로드와 변환
@@ -49,4 +87,4 @@ GPU 정보를 읽을 수 없는 환경에서는 서버 시작 시 네이티브 �
 엔진 개발자가 검증된 네이티브 실행판을 교체할 때는 patchelf를 설치하고
 `python packaging/pack_seven.py /path/to/tested/_native`를 실행한 뒤 출력한 SHA-256을
 setup.py에 반영하고 새 휠에서 실제 추론을 재검증합니다. 이 도구는 빌드된 바이너리를 재포장합니다.
-기존 ExecuTorch 소스 빌드만으로 Seven R6 전용 커널을 생성할 수 없습니다.
+기존 ExecuTorch 소스 빌드만으로 Seven R7 v6 전용 커널을 생성할 수 없습니다.

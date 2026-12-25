@@ -337,7 +337,7 @@ def test_cuda_video_wheel_must_link_ffmpeg_and_include_its_source_notice(tmp_pat
 
 
 @pytest.mark.parametrize(("backend", "system", "suffix"), [
-    ("rocm", "Linux", "+rocm10.0.rdna3.r7.nvfp4"), ("cuda", "Linux", ""), (None, "Linux", "+rocm10.0.rdna3.r7.nvfp4"),
+    ("rocm", "Linux", "+rocm10.0.rdna3.r9.nvfp4"), ("cuda", "Linux", ""), (None, "Linux", "+rocm10.0.rdna3.r9.nvfp4"),
     # Only Linux builds read the backend variable; a Mac build stays the Metal wheel.
     ("rocm", "Darwin", ""),
 ])

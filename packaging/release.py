@@ -299,12 +299,12 @@ def github_release(directory: Path) -> None:
         flags = ["--prerelease"] if Version(manifest["version"]).is_prerelease else []
         if not existing:
             command("gh", "release", "create", tag, "--repo", repo, "--verify-tag", "--draft", *flags,
-                    "--title", "r8(nvfp4)", "--notes-file", str(body))
+                    "--title", "r9(nvfp4)", "--notes-file", str(body))
         assets = [f"{directory / w['filename']}#{w['platform']} prebuilt wheel" for w in manifest["wheels"]]
         command("gh", "release", "upload", tag, "--repo", repo, *assets, str(directory / "SHA256SUMS"), "--clobber")
         verify_release_assets(directory, repo, tag, filenames)
         command("gh", "release", "edit", tag, "--repo", repo, "--draft=false", *flags,
-                "--title", "r8(nvfp4)", "--notes-file", str(body))
+                "--title", "r9(nvfp4)", "--notes-file", str(body))
 
 
 def main() -> None:

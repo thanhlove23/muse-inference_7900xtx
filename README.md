@@ -1,11 +1,30 @@
-# muse-inference · r8(nvfp4)
+# muse-inference · r9(nvfp4)
 
 [한국어](#한국어) · [English](#english)
+
+<a id="quickstart"></a>
+## 설치 및 업그레이드 · Install or upgrade
+
+Linux x86-64 · RX 7900 XTX · ROCm 10.x · Python 3.11+ · Bash
+
+가상환경을 활성화한 뒤 실행하세요. r8 사용자도 같은 명령으로 업그레이드할 수 있습니다.
+기존 NVFP4 모델은 검증 후 재사용하고 서버는 새 버전으로 다시 시작하세요.
+
+Activate your virtual environment first. The same commands upgrade r8 and reuse verified NVFP4 weights.
+Restart the server to load the new engine.
+
+```bash
+wheel=muse_inference-0.1.0rc10+rocm10.0.rdna3.r9.nvfp4-py3-none-linux_x86_64.whl
+curl -fL "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r9-nvfp4/${wheel/+/.}" -o "$wheel"
+python -m pip install --upgrade "./$wheel"
+muse-inference pull glimmer
+muse-inference serve
+```
 
 ## 한국어
 
 **Radeon RX 7900 XTX**에서 Meta Muse Glimmer 1.5 30B를 실행하는 NVFP4 전용 배포판입니다.
-Seven R6 수정판(`cc00e0ff96`)으로 텍스트와 이미지 입력을 처리하고 OpenAI 호환 API를 제공합니다.
+Seven R7 v6(`48f8ffac20`)으로 텍스트와 이미지 입력을 처리하고 OpenAI 호환 API를 제공합니다.
 
 - RDNA3 전용 HIP 커널, K-major 가중치 배치, WMMA 연산
 - DFlash2 K15 추측 디코딩과 CPU 비전 인코더
@@ -16,17 +35,9 @@ Seven R6 수정판(`cc00e0ff96`)으로 텍스트와 이미지 입력을 처리�
 Linux x86-64, RX 7900 XTX 24 GB, ROCm 10.x(HIP 및 gfx1100용 rocBLAS), Python 3.11 이상이 필요합니다.
 glibc 2.44 이상과 `GLIBCXX_3.4.32`를 지원하는 libstdc++, 디스크 여유 공간 50 GB 이상을 준비하세요.
 
-[r8(nvfp4) 릴리스](https://github.com/thanhlove23/muse-inference_7900xtx/releases/tag/r8-nvfp4)에서 휠을 받습니다. 아래 명령은 GitHub에서 바뀐 파일명의 `+`를 복원합니다. 빈 폴더에서 Python 가상환경을 활성화한 뒤 실행하세요.
+[r9(nvfp4) 릴리스](https://github.com/thanhlove23/muse-inference_7900xtx/releases/tag/r9-nvfp4)에서 휠을 받습니다. 상단 명령은 GitHub에서 바뀐 파일명의 `+`를 복원합니다. 빈 폴더에서 Python 가상환경을 활성화한 뒤 실행하세요.
 
-```bash
-wheel=muse_inference-0.1.0rc9+rocm10.0.rdna3.r8.nvfp4-py3-none-linux_x86_64.whl
-curl -fL "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r8-nvfp4/${wheel/+/.}" -o "$wheel"
-python -m pip install "./$wheel"
-muse-inference pull glimmer
-muse-inference serve
-```
-
-이미 같은 버전이 설치돼 있으면 설치 명령 대신 `python -m pip install --force-reinstall --no-deps "./$wheel"`을 사용하고 서버를 다시 시작하세요. 기존 NVFP4 모델은 재사용합니다.
+[설치 및 업그레이드 명령](#quickstart)
 
 첫 `pull`이 [공식 모델](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-ExecuTorch)을 내려받아 자동 변환합니다.
 이후에는 `muse-inference serve`만 실행하세요.
@@ -36,7 +47,20 @@ muse-inference serve
 
 ### 벤치마크
 
-[Seven R6 수정판 실측](#r6-ko) · 아래 R4 표는 이전 버전의 기록입니다.
+#### Seven R7 v6 실측 · `48f8ffac20`
+
+단문에서 R7 기준 대비 검증 시간은 **37.52 → 33.09 ms/verify (-11.81%)**, 처리량은 **97.26 → 110.29 tok/s (+13.40%)**였습니다.
+아래 증감률은 v5 대비입니다. 모든 요청은 캐시 재사용 없이 측정했고 11K 디코드 수치는 제공되지 않았습니다.
+전 구간에서 SHA-256이 7/7 비트 단위로 일치했습니다. C1/H1 안정화를 포함하며 링버퍼와 수집 훅은 없습니다.
+
+| Input | Tokens | Cached | Prefill (tok/s) | Decode (tok/s) | Min free VRAM (MiB) |
+|---|---:|---:|---:|---:|---:|
+| 11K | 11,072 | 0 | 1,378.30 (+4.28%) | — | 3,060.98 |
+| 65K | 65,536 | 0 | 1,232.80 (+4.04%) | 149.20 (+7.34%) | 3,019.01 |
+| 131K | 130,752 | 0 | 1,169.80 (+4.32%) | 155.30 (+9.37%) | 3,018.97 |
+| 262K | 261,824 | 0 | 1,111.50 (+4.60%) | 151.10 (+15.52%) | 2,996.79 |
+
+#### 이전 실측 · Seven R4
 
 RX 7900 XTX 한 장에서 측정한 Seven R4의 **DFlash2 K15 기본 설정** 결과입니다.
 트리 온도는 1.8, 최대 자식 수는 8, 깊이는 15입니다.
@@ -118,7 +142,7 @@ Meta의 muse-inference를 기반으로 하며, 모델 가중치에는 Meta의 �
 ## English
 
 This NVFP4-only release runs Meta Muse Glimmer 1.5 30B on the **Radeon RX 7900 XTX**.
-The updated Seven R6 engine (`cc00e0ff96`) accepts text and images through an OpenAI-compatible API.
+The Seven R7 v6 engine (`48f8ffac20`) accepts text and images through an OpenAI-compatible API.
 
 - RDNA3 HIP kernels with a K-major weight layout and WMMA operations
 - DFlash2 K15 speculative decoding and a CPU vision encoder
@@ -130,17 +154,9 @@ The updated Seven R6 engine (`cc00e0ff96`) accepts text and images through an Op
 - **System** — Linux x86-64, glibc 2.44 or later, and libstdc++ with `GLIBCXX_3.4.32` support
 - **Runtime** — Python 3.11 or later and ROCm 10.x with HIP and rocBLAS for gfx1100
 
-Activate a Python virtual environment in an empty directory. The commands below download the [r8(nvfp4) wheel](https://github.com/thanhlove23/muse-inference_7900xtx/releases/tag/r8-nvfp4) and restore the `+` in its filename for pip.
+Activate a Python virtual environment in an empty directory. The commands above download the [r9(nvfp4) wheel](https://github.com/thanhlove23/muse-inference_7900xtx/releases/tag/r9-nvfp4) and restore the `+` in its filename for pip.
 
-```bash
-wheel=muse_inference-0.1.0rc9+rocm10.0.rdna3.r8.nvfp4-py3-none-linux_x86_64.whl
-curl -fL "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r8-nvfp4/${wheel/+/.}" -o "$wheel"
-python -m pip install "./$wheel"
-muse-inference pull glimmer
-muse-inference serve
-```
-
-If you already have this version, replace the install command with `python -m pip install --force-reinstall --no-deps "./$wheel"` and restart the server. Existing NVFP4 weights are reused.
+[Install or upgrade commands](#quickstart)
 
 The first `pull` downloads the [official model](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-ExecuTorch) and converts it automatically.
 On subsequent starts, run only `muse-inference serve`.
@@ -151,7 +167,20 @@ On subsequent starts, run only `muse-inference serve`.
 
 ### Benchmarks
 
-[Updated Seven R6 results](#r6-en) · The R4 tables below are historical.
+#### Seven R7 v6 measurements · `48f8ffac20`
+
+On short prompts, verification time fell from **37.52 to 33.09 ms/verify (-11.81%)** and throughput rose from **97.26 to 110.29 tok/s (+13.40%)** against the R7 baseline.
+The table compares uncached runs with v5. No 11K decode rate was reported.
+All seven SHA-256 checks matched bit for bit across the tested lengths. This build includes C1/H1 stabilization and has no ring buffer or collection hooks.
+
+| Input | Tokens | Cached | Prefill (tok/s) | Decode (tok/s) | Min free VRAM (MiB) |
+|---|---:|---:|---:|---:|---:|
+| 11K | 11,072 | 0 | 1,378.30 (+4.28%) | — | 3,060.98 |
+| 65K | 65,536 | 0 | 1,232.80 (+4.04%) | 149.20 (+7.34%) | 3,019.01 |
+| 131K | 130,752 | 0 | 1,169.80 (+4.32%) | 155.30 (+9.37%) | 3,018.97 |
+| 262K | 261,824 | 0 | 1,111.50 (+4.60%) | 151.10 (+15.52%) | 2,996.79 |
+
+#### Historical results · Seven R4
 
 These results were measured on a single RX 7900 XTX using Seven R4 with the **default DFlash2 K15 settings**.
 The draft tree used a temperature of 1.8, up to 8 children per node, and a depth of 15.

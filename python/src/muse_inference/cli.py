@@ -46,7 +46,7 @@ def tokenizer_folder(value: str) -> str:
 def parser() -> argparse.ArgumentParser:
     seven = resources.seven_only()
     root = argparse.ArgumentParser(
-        prog="muse-inference", description=f"Muse Glimmer 1.5 · {RELEASE_NAME} · Seven R6",
+        prog="muse-inference", description=f"Muse Glimmer 1.5 · {RELEASE_NAME} · Seven R7 v6",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""Quickstart:
   muse-inference pull glimmer
@@ -59,7 +59,7 @@ Run muse-inference pull --help or muse-inference serve --help for options.""",
     command = commands.add_parser(
         "pull", help="Download or select a model", allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Download Glimmer 1.5 NVFP4 for Seven R6 with DFlash2 and optional CPU vision.",
+        description="Download Glimmer 1.5 NVFP4 for Seven R7 v6 with DFlash2 and optional CPU vision.",
         epilog="""Examples:
   muse-inference pull --list
   muse-inference pull glimmer
@@ -109,7 +109,7 @@ Run muse-inference pull --help or muse-inference serve --help for options.""",
     command = commands.add_parser(
         "serve", help="Start the local server",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Serve the selected NVFP4 model or a local Seven R6 NVFP4 model.\n"
+        description="Serve the selected NVFP4 model or a local Seven R7 v6 NVFP4 model.\n"
         "A server started for a script\n"
         "or client stops when it exits. Stop a standalone server with Ctrl+C.",
         epilog="""Examples:
@@ -125,7 +125,7 @@ both override the selected model's defaults. Temperature and max_tokens are set
 by the client on each request.""",
     )
     command.add_argument("--config", type=Path, help="TOML overrides; read only when explicitly supplied")
-    command.add_argument("--model", help="Seven R6 NVFP4 model.ptn or its directory; "
+    command.add_argument("--model", help="Seven R7 v6 NVFP4 model.ptn or its directory; "
         "otherwise use the selected model")
     command.add_argument(
         "--tokenizer", type=tokenizer_folder, metavar="DIR",
@@ -149,7 +149,7 @@ by the client on each request.""",
     )
     command.add_argument(
         "--concurrency", type=int, choices=[1] if seven else None,
-        help="Seven R6 supports one active session." if seven else "Number of concurrent sessions.",
+        help="Seven R7 v6 supports one active session." if seven else "Number of concurrent sessions.",
     )
     command.add_argument("--prefix-cache-entries", type=int, help=f"Cached prompt prefixes; 0 disables caching (default: {default_value('prefix_cache_entries')})")
     command.add_argument(
@@ -195,7 +195,7 @@ by the client on each request.""",
     command.add_argument(
         "--native-kv-storage",
         choices=["fp16"] if seven else ["fp16", "q4_1"],
-        help="Seven R6 KV cache: 13 global layers use NVFP4, 39 rolling layers and 5 draft layers use FP16."
+        help="Seven R7 v6 KV cache: 13 global layers use NVFP4, 39 rolling layers and 5 draft layers use FP16."
         if seven else "KV cache of .ptn models: fp16 is unquantized (F16 on a GPU); q4_1 packs the full-attention "
         f"layers in Q4_1 and needs a launcher that supports it (default: {default_value('native_kv_storage')})",
     )

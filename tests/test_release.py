@@ -241,7 +241,7 @@ def test_release_jobs_use_stable_hardware_labels():
     for platform, job, key in (("darwin-arm64", "mac", "mac"),
                                ("linux-x86_64-cuda-13_2", "linux", "cuda"),
                                ("linux-x86_64-rocm-10_0", "rocm", "rocm")):
-        # The upstream dispatcher still defines all three jobs. Only ROCm ships in r8.
+        # The upstream dispatcher still defines all three jobs. Only ROCm ships in r9.
         assert set(platforms) == {"linux-x86_64-rocm-10_0"}
         required = ["self-hosted", platform]
         if job == "rocm":
@@ -632,7 +632,7 @@ def test_seven_release_row_and_upstream_rocm_workflow():
     import yaml
 
     entry = json.loads((ROOT / ".github/release-platforms.json").read_text())["linux-x86_64-rocm-10_0"]
-    assert entry["local_version"] == "rocm10.0.rdna3.r8.nvfp4" and entry["wheel_tag"] == "py3-none-linux_x86_64"
+    assert entry["local_version"] == "rocm10.0.rdna3.r9.nvfp4" and entry["wheel_tag"] == "py3-none-linux_x86_64"
     assert "quickstart" not in entry
     workflow = yaml.load((ROOT / ".github/workflows/rocm_wheel.yml").read_text(), Loader=yaml.BaseLoader)
     steps = workflow["jobs"]["build"]["steps"]

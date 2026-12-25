@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -18,6 +19,7 @@ import zipfile
 from email.parser import Parser
 from pathlib import Path
 
+SEVEN_SUFFIXES = (".r7.nvfp4", ".r8.nvfp4", ".r9.nvfp4")
 ROOT = Path(__file__).resolve().parents[1]
 LINUX_TAGS = {
     "py3-none-linux_x86_64",
@@ -50,7 +52,9 @@ def linux_runtime(provenance: dict, local: str | None, linux: dict) -> frozenset
             and re.fullmatch(r"gfx[0-9a-z]+(?:;gfx[0-9a-z]+)*", targets)
         ):
             raise ValueError("ROCm wheels require rocm_version and gpu_targets provenance")
-        if local not in (f"rocm{version}", f"rocm{version}.rdna3.r7.nvfp4", f"rocm{version}.rdna3.r8.nvfp4"):
+        if local != f"rocm{version}" and local not in {
+            f"rocm{version}.rdna3{suffix}" for suffix in SEVEN_SUFFIXES
+        }:
             raise ValueError(f"ROCm {version} wheels must carry the local version rocm{version}")
         # A ROCm worker uses the GCC runtime that manylinux_2_34 systems provide.
         return linux["rocm_runtime_libraries"](version) | linux["CXX_RUNTIME_LIBRARIES"]
@@ -176,7 +180,7 @@ def check_wheel(wheel: Path) -> None:
         ):
             if not archive.getinfo(f"{package}/{name}").file_size:
                 raise ValueError(f"Empty wheel resource: {name}")
-        if local and local.endswith((".r7.nvfp4", ".r8.nvfp4")):
+        if local and local.endswith(SEVEN_SUFFIXES):
             prefix = f"{package}/_native/"
             with zipfile.ZipFile(ROOT / "packaging/seven-gfx1100.zip") as payload:
                 files = [name[len(prefix):] for name in archive.namelist() if name.startswith(prefix)]
@@ -189,6 +193,23 @@ def check_wheel(wheel: Path) -> None:
             profile = "seven/environment.json"
             if archive.read(f"{package}/{profile}") != (ROOT / "python/src/muse_inference" / profile).read_bytes():
                 raise ValueError("The packaged Seven profile differs from the release profile")
+            if local.endswith(".r9.nvfp4"):
+                hashes = {
+                    "libggml-hip.so": "48f8ffac20f82f440958c1370bc5a5873b94e3c0e11a074aef8e86c22a927423",
+                    "muse_glimmer_batching_worker": "b3d3879ee7750c83222a5bb0ba589b9c6099f5deb76ecf3542a45d5de13d8318",
+                }
+                for name, expected in hashes.items():
+                    if hashlib.sha256(archive.read(prefix + name)).hexdigest() != expected:
+                        raise ValueError(f"Seven R7 v6 SHA-256 mismatch for {name}")
+                env = json.loads(archive.read(f"{package}/{profile}"))
+                for flag in ("MUSE_V4_GPACK", "MUSE_M510_FUSE", "MUSE_DOSA_V4", "MUSE_FOLDED_V4"):
+                    if env.get(flag) != "1":
+                        raise ValueError(f"Seven R7 v6 requires {flag}=1")
+                namespace = hashlib.sha256(f"r9(nvfp4):{hashes['libggml-hip.so']}".encode()).hexdigest()
+                if env.get("MUSE_NV4_PREFIX_NAMESPACE") != namespace or any(
+                    key.startswith("MUSE_L4") for key in env
+                ):
+                    raise ValueError("Invalid Seven R7 v6 cache profile")
             for asset in ("_native/libmuse_nv4_connected.so", "seven/target.ptg", "seven/environment.json"):
                 if not archive.getinfo(f"{package}/{asset}").file_size:
                     raise ValueError(f"Missing Seven payload: {asset}")
