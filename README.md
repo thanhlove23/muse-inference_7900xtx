@@ -4,8 +4,6 @@ Muse Glimmer 1.5 · RX 7900 XTX · Linux x86-64 · ROCm 10.x · Python 3.11+ · 
 
 ## 한국어 · 설치 및 업그레이드
 
-**한국어 순수 산문 98.8 / 101.0 tok/s** (T0 / T1)로 Pyroclast Q4_K의 약 **1.7배**입니다. 프리필은 **8K 1,508 tok/s**, **32K 1,420 tok/s**입니다.
-
 가상환경에서 아래 명령을 실행하세요. 기존 모델은 검증 후 재사용합니다. [설치 요건](docs/seven-r4.md) · [기본 설정](default_config.toml)
 
 ```bash
@@ -18,15 +16,13 @@ muse-inference serve
 
 ## English · Install or upgrade
 
-**Korean prose reached 98.8 / 101.0 tok/s** (T0 / T1), about **1.7×** Pyroclast Q4_K. Prefill reached **1,508 tok/s at 8K** and **1,420 tok/s at 32K**.
-
 Run the commands above in an active virtual environment. Verified model files are reused on upgrade.
 
 ## RX 7900 XTX · 전체 43개 요청 실측 / All 43 requests · tok/s
 
 | 항목 / Workload | r10 NVFP4 | Nefon Q4_K | Pyroclast Q4_K |
 |:---|---:|---:|---:|
-| 한국어 순수 산문 / Korean prose (T0 / T1) | **98.8 / 101.0** | — | 58.9 |
+| 한국어 순수 산문 / Korean prose (T0 / T1) | **98.8 / 101.0** | 59.0 / 56.5 | 64.5 / 58.9 |
 | T0 한국어 / Korean | **99.6** | 94.4 | 108.8 |
 | T0 영문 / English | **108.6** | 116.1 | 138.4 |
 | T1 한국어 / Korean | **93.6** | 88.9 | 98.5 |
@@ -34,7 +30,9 @@ Run the commands above in an active virtual environment. Verified model files ar
 | 8K 프리필 / Prefill | **1,508** | 1,092 | 1,336 |
 | 32K 프리필 / Prefill | **1,420** | 984 | 1,228 |
 
-* `r10`은 NVFP4(공식 모델 자동 변환 + 한국어 하이브리드 추측 디코딩), Nefon·Pyroclast는 공식 Q4_K(F16 KV) 기준입니다.
+- **한국어 순수 산문 98.8 / 101.0 tok/s (T0 / T1)** — Nefon Q4_K 대비 **최대 1.8배**, Pyroclast Q4_K 대비 **최대 1.7배** · 프리필 **8K 1,508 / 32K 1,420 tok/s**
+- **Korean prose: 98.8 / 101.0 tok/s (T0 / T1)** — up to **1.8×** Nefon Q4_K and **1.7×** Pyroclast Q4_K · Prefill **1,508 (8K) / 1,420 (32K) tok/s**
+- `r10`은 NVFP4(공식 모델 자동 변환 + 한국어 하이브리드 추측 디코딩), Nefon·Pyroclast는 공식 Q4_K(F16 KV) 기준입니다.
 
 ## 한국어 EAGLE-3 v6 초안 모델 / Korean EAGLE-3 v6 Draft
 
