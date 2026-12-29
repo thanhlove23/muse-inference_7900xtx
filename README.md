@@ -22,16 +22,16 @@ Run the commands above in an active virtual environment. Verified model files ar
 
 | 항목 / Workload | r10 NVFP4 | Nefon Q4_K | Pyroclast Q4_K |
 |:---|---:|---:|---:|
-| 한국어 순수 산문 / Korean prose (T0 / T1) | **98.8 / 101.0** | 59.0 / 56.5 | 64.5 / 58.9 |
-| T0 한국어 / Korean | **99.6** | 94.4 | 108.8 |
-| T0 영문 / English | **108.6** | 116.1 | 138.4 |
-| T1 한국어 / Korean | **93.6** | 88.9 | 98.5 |
-| T1 영문 / English | **118.2** | 108.9 | 137.5 |
+| 한국어 순수 산문 / Korean prose (temp 0 / temp 1.0) | **98.8 / 101.0** | 59.0 / 56.5 | 64.5 / 58.9 |
+| 한국어 / Korean (temp 0) | **99.6** | 94.4 | 108.8 |
+| 영문 / English (temp 0) | **108.6** | 116.1 | 138.4 |
+| 한국어 / Korean (temp 1.0) | **93.6** | 88.9 | 98.5 |
+| 영문 / English (temp 1.0) | **118.2** | 108.9 | 137.5 |
 | 8K 프리필 / Prefill | **1,508** | 1,092 | 1,336 |
 | 32K 프리필 / Prefill | **1,420** | 984 | 1,228 |
 
-- **한국어 순수 산문 98.8 / 101.0 tok/s (T0 / T1)** — Nefon Q4_K 대비 **최대 1.8배**, Pyroclast Q4_K 대비 **최대 1.7배** · 프리필 **8K 1,508 / 32K 1,420 tok/s**
-- **Korean prose: 98.8 / 101.0 tok/s (T0 / T1)** — up to **1.8×** Nefon Q4_K and **1.7×** Pyroclast Q4_K · Prefill **1,508 (8K) / 1,420 (32K) tok/s**
+- **한국어 순수 산문 98.8 / 101.0 tok/s (temp 0 / temp 1.0)** — Nefon Q4_K 대비 **최대 1.8배**, Pyroclast Q4_K 대비 **최대 1.7배** · 프리필 **8K 1,508 / 32K 1,420 tok/s**
+- **Korean prose: 98.8 / 101.0 tok/s (temp 0 / temp 1.0)** — up to **1.8×** Nefon Q4_K and **1.7×** Pyroclast Q4_K · Prefill **1,508 (8K) / 1,420 (32K) tok/s**
 - `r10`은 NVFP4(공식 모델 자동 변환 + 한국어 하이브리드 추측 디코딩), Nefon·Pyroclast는 공식 Q4_K(F16 KV) 기준입니다.
 
 ## 한국어 EAGLE-3 v6 초안 모델 / Korean EAGLE-3 v6 Draft
