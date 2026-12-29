@@ -33,9 +33,10 @@ def pack(source: Path, archive: Path):
             shutil.copyfile(source / name, dest)
             if name != "THIRD_PARTY_NOTICES":
                 subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", dest], check=True)
-            bundle.writestr(
-                zipfile.ZipInfo(name), dest.read_bytes(), compress_type=zipfile.ZIP_DEFLATED
-            )
+            info = zipfile.ZipInfo(name)
+            if name == "muse_glimmer_batching_worker":
+                info.external_attr = 0o100755 << 16
+            bundle.writestr(info, dest.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
     with archive.open("rb") as f:
         print(hashlib.file_digest(f, "sha256").hexdigest())
 

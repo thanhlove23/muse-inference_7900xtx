@@ -32,6 +32,8 @@ from pydantic import model_validator
 
 from .catalog import (
     DFLASH_DRAFTS,
+    EAGLE3_LANG,
+    EAGLE3_PACK,
     MODEL_SUFFIXES,
     SHA256_DIGEST,
     ModelExport,
@@ -216,7 +218,7 @@ def _check_servable(model: str, export: str) -> None:
 def missing_model_hint() -> str:
     """What serve asks for when no model is set or pulled: this build's catalog route or a local model."""
     if installed_backend() == "rocm":
-        return "Only Seven R7 v7 NVFP4 is supported. Run muse-inference pull glimmer."
+        return "Only Seven r10 NVFP4 is supported. Run muse-inference pull glimmer."
     return "Run muse-inference pull glimmer or pass --model /path/to/model.pte."
 
 
@@ -300,6 +302,18 @@ SEVEN_INPUTS = {
     "dflash2.ptn": ("native-int4/dflash2.ptn", "3d4b1b19bfe882529045a5c0d00cdf23e7e3bb963ef90d80f509c82d00ef9aa0"),
     "vision/vision.ptn": ("native-int4/vision/vision.ptn", "552f32ff3c4a9747b8649daa8f8cd044bc26463c5910c9f381ffb010ceb4c799"),
 }
+SEVEN_RELEASE_ASSETS = {EAGLE3_PACK, EAGLE3_LANG}
+R10_RELEASE_BASE_URL = "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r10-nvfp4"
+
+
+def _download_seven_asset(name: str, result: Path) -> None:
+    base = os.environ.get("MUSE_R10_RELEASE_BASE_URL", R10_RELEASE_BASE_URL).rstrip("/")
+    print(f"Fetching and verifying {name}", flush=True)
+    with httpx.stream("GET", f"{base}/{name}", follow_redirects=True, timeout=60) as response:
+        response.raise_for_status()
+        with result.open("wb") as file:
+            for chunk in response.iter_bytes(chunk_size=1024 * 1024):
+                file.write(chunk)
 
 
 def _seven_root() -> Path:
@@ -326,18 +340,21 @@ def _pull_seven(source: ModelSource, force: bool) -> Path:
                 raise ValueError(f"Unexpected link in Seven export: {dst}")
             expected = source.sha256[name]
             if not force and dst.is_file() and _sha256(dst) == expected:
-                print(f"Verified cached Seven R7 v7 {name}", flush=True)
+                print(f"Verified cached Seven r10 {name}", flush=True)
                 continue
-            filename, digest = SEVEN_INPUTS[name]
-            print(f"Fetching and verifying {filename}", flush=True)
-            raw = Path(hf_hub_download(source.repo_id, filename, revision=source.revision, force_download=force))
-            if _sha256(raw) != digest:
-                raise ValueError(f"SHA-256 mismatch for {filename}. Retry with --force.")
-            print(f"Preparing Seven R7 v7 {name} ...", flush=True)
             result = Path(scratch) / dst.name
-            builders[name](raw, result)
+            if name in SEVEN_RELEASE_ASSETS:
+                _download_seven_asset(name, result)
+            else:
+                filename, digest = SEVEN_INPUTS[name]
+                print(f"Fetching and verifying {filename}", flush=True)
+                raw = Path(hf_hub_download(source.repo_id, filename, revision=source.revision, force_download=force))
+                if _sha256(raw) != digest:
+                    raise ValueError(f"SHA-256 mismatch for {filename}. Retry with --force.")
+                print(f"Preparing Seven r10 {name} ...", flush=True)
+                builders[name](raw, result)
             if _sha256(result) != expected:
-                raise ValueError(f"Seven R7 v7 conversion failed SHA-256 verification: {name}")
+                raise ValueError(f"Seven r10 SHA-256 mismatch for {name}")
             dst.parent.mkdir(exist_ok=True)
             result.replace(dst)
     model = root / "model.ptn"
@@ -500,7 +517,7 @@ def _remove_seven(version: str | None, variant: str | None, selected: PulledMode
         print("No model selected. Nothing to remove.")
         return None
     source = _model_source(version or "glimmer", variant, servable=False)
-    if source.directory != SEVEN_DIRECTORY or not source.files or not set(source.files) <= SEVEN_INPUTS.keys():
+    if source.directory != SEVEN_DIRECTORY or not source.files or not set(source.files) <= (SEVEN_INPUTS.keys() | SEVEN_RELEASE_ASSETS):
         raise ValueError("Unexpected Seven export. No files were removed.")
     if variant is not None and selected and set(selected.files or ()) - set(source.files):
         print("Kept the shared files for the selected vision model. Use pull glimmer --remove to remove it.")

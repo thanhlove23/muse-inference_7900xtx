@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ._pte import has_vision_encoder
-from .catalog import DFLASH_DRAFTS
+from .catalog import DFLASH_DRAFTS, EAGLE3_LANG, EAGLE3_PACK
 from .config import Settings
 from .dflash_bf16 import maybe_compact_dflash_bf16
 from .resources import installed_backend, installed_rocm_version, native_dir, resource_path
@@ -588,7 +588,7 @@ def check_seven_gpu(*, downloading: bool = False) -> None:
     if downloading and "gfx1100" in visible:
         return
     raise ValueError(
-        f"Seven R7 v7 requires gfx1100 (RX 7900 XTX). Visible GPU architectures: {', '.join(sorted(visible))}. "
+        f"Seven r10 requires gfx1100 (RX 7900 XTX). Visible GPU architectures: {', '.join(sorted(visible))}. "
         "Use ROCR_VISIBLE_DEVICES to select a gfx1100 GPU."
     )
 
@@ -776,7 +776,7 @@ def require_seven_model(model: Path) -> None:
     from .resources import seven_only
 
     if seven_only() and not is_seven_model(model):
-        raise ValueError("Only Seven R7 v7 NVFP4 is supported. Run muse-inference pull glimmer.")
+        raise ValueError("Only Seven r10 NVFP4 is supported. Run muse-inference pull glimmer.")
 
 
 @contextlib.contextmanager
@@ -788,8 +788,20 @@ def serving_environment(model: Path):
         return
     profile = json.loads(Path(__file__).with_name("seven").joinpath("environment.json").read_text())
     profile["MUSE_W3_VD_HIP_PATH"] = str(native_dir() / "libggml-hip.so")
-    previous = {key: os.environ.get(key) for key in profile}
+    pack = model.parent / EAGLE3_PACK
+    language = model.parent / EAGLE3_LANG
+    eagle_paths = {
+        "MUSE_EAGLE3_PACK_PATH": str(pack),
+        "MUSE_EAGLE3_LANG_PATH": str(language),
+        "MUSE_EAGLE3_EMB_PATH": str(model),
+    }
+    if pack.is_file() and language.is_file():
+        profile.update(eagle_paths)
+    previous = {key: os.environ.get(key) for key in profile.keys() | eagle_paths.keys()}
     try:
+        # Ignore inherited paths from another model when falling back to DFlash-2.
+        for key in eagle_paths.keys() - profile.keys():
+            os.environ.pop(key, None)
         os.environ.update(profile)
         yield
     finally:
@@ -806,14 +818,14 @@ def build_app(model: Path, settings: Settings, *, api_dialect: str, evict_idle_s
     require_seven_model(model)
     if is_seven_model(model):
         if installed_backend() != "rocm" or settings.native_device == "cpu":
-            raise ValueError("Seven R7 v7 requires ROCm and a gfx1100 GPU")
+            raise ValueError("Seven r10 requires ROCm and a gfx1100 GPU")
         check_seven_gpu()
         if settings.concurrency != 1 or settings.native_kv_storage != "fp16":
-            raise ValueError("Seven R7 v7 requires concurrency 1 and native FP16 KV storage")
+            raise ValueError("Seven r10 requires concurrency 1 and native FP16 KV storage")
         if not (native_dir() / "libmuse_nv4_connected.so").is_file():
-            raise ValueError("Seven R7 v7 engine missing. Reinstall the RDNA3 package.")
+            raise ValueError("Seven r10 engine missing. Reinstall the RDNA3 package.")
         settings = settings.model_copy(update={"native_device": "gpu"})
-        print("Seven R7 v7 (890f298455): NVFP4 / gfx1100 / global NVFP4 KV / rolling FP16", file=sys.stderr)
+        print("Seven r10 (c60ff86141): NVFP4 / gfx1100 / global NVFP4 KV / rolling FP16", file=sys.stderr)
     if model.suffix == ".ptn" and not native_serving_supported():
         raise ValueError("This installation cannot serve .ptn models: its worker lacks ExecuTorch's native backend.")
     if model.suffix == ".ptn" and platform.system() == "Linux":

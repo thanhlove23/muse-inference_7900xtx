@@ -29,6 +29,8 @@ from .resources import resource_path
 MODEL_SUFFIXES = (".pte", ".ptn")
 # DFlash drafts that sit next to a .ptn model, in order of preference.
 DFLASH_DRAFTS = ("dflash.ptn", "dflash2.ptn")
+EAGLE3_PACK = "eagle3_v6_direct64k.bin"
+EAGLE3_LANG = "language.bin"
 # The engine that runs an export: "native" for a .ptn, "pte" for the platform's exported backend.
 ENGINES = ("pte", "native")
 

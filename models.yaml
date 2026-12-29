@@ -5,7 +5,7 @@
 glimmer: glimmer_1_5
 "1.5": glimmer_1_5
 
-# r9.2(nvfp4) uses one pinned Seven R7 v7 model, with optional CPU vision.
+# r10(nvfp4) uses one pinned Seven r10 model, with optional CPU vision.
 glimmer_1_5:
   serving:
     tokenizer: tokenizers/glimmer_1_5
@@ -17,12 +17,12 @@ glimmer_1_5:
       platform: linux-x86_64
       default_variant: native-nvfp4
       variants:
-        # Virtual native export assembled locally from official, pinned Hub inputs.
+        # Meta Hub inputs plus two pinned EAGLE-3 release assets.
         native-nvfp4: &seven
           repo_id: meta-models/Muse-Glimmer-1.5-30B-ExecuTorch
           revision: e290bb1556dce9ffc4d90b19ee819ea3b5ad89f9
           directory: native-nvfp4-r4
-          files: [model.ptn, dflash2.ptn, vision/vision.ptn]
+          files: [model.ptn, dflash2.ptn, vision/vision.ptn, eagle3_v6_direct64k.bin, language.bin]
           vision: vision/vision.ptn
           dflash: true
           dflash_n_draft: 15
@@ -33,10 +33,14 @@ glimmer_1_5:
             model.ptn: &seven_model 3d4f41d57238119040d6deaf4b1ad213ee283f1a6a6ad0e2b65e35a6f4e3ae98
             dflash2.ptn: &seven_draft 8d5d526a1c00a1b70f44f183a4bf4c1ae0a289942076d8004d43ce3e4923675a
             vision/vision.ptn: 552f32ff3c4a9747b8649daa8f8cd044bc26463c5910c9f381ffb010ceb4c799
+            eagle3_v6_direct64k.bin: &eagle_pack 6744968b3c3638525bfb6bab9b18491b42aef0ad6d11dee84d36eca7789dad5a
+            language.bin: &eagle_lang 5a3996dcdaa1d94fdc7e083efa06534814d5fcfbfde5ebbdf59e70f058ecaf98
         native-nvfp4-text:
           <<: *seven
-          files: [model.ptn, dflash2.ptn]
+          files: [model.ptn, dflash2.ptn, eagle3_v6_direct64k.bin, language.bin]
           vision: null
           sha256:
             model.ptn: *seven_model
             dflash2.ptn: *seven_draft
+            eagle3_v6_direct64k.bin: *eagle_pack
+            language.bin: *eagle_lang

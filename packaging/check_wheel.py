@@ -19,8 +19,39 @@ import zipfile
 from email.parser import Parser
 from pathlib import Path
 
-R7_V7_SUFFIX = ".r9.2.nvfp4"
-SEVEN_SUFFIXES = (".r7.nvfp4", ".r8.nvfp4", ".r9.nvfp4", R7_V7_SUFFIX)
+R10_SUFFIX = ".r10.nvfp4"
+SEVEN_SUFFIXES = (".r7.nvfp4", ".r8.nvfp4", ".r9.nvfp4", R10_SUFFIX)
+R10_FLAGS = {
+    "MUSE_DFLASH_FUSE": "1",
+    "MUSE_DOSA_QKPV_HISTORY": "1",
+    "MUSE_DOSA_QKPV_OPT": "1",
+    "MUSE_DOSA_V4": "1",
+    "MUSE_DOSA_V5": "1",
+    "MUSE_DOWN_PREFETCH": "1",
+    "MUSE_EAGLE_PREFIX508": "1",
+    "MUSE_EN_THINK_PROMPT": "1",
+    "MUSE_FFN_M16_OPT": "9",
+    "MUSE_FOLDED_V4": "1",
+    "MUSE_FUSE_APREP": "1",
+    "MUSE_FUSE_ATTN_GATE": "1",
+    "MUSE_GRAMMAR": "1",
+    "MUSE_HOST_GAP_OPT": "1",
+    "MUSE_HOST_PREFIX_MB": "8192",
+    "MUSE_KO_HYBRID_ROUTE": "1",
+    "MUSE_M510_FUSE": "1",
+    "MUSE_NGRAM_ADAPTIVE": "1",
+    "MUSE_NGRAM_DRAFT": "1",
+    "MUSE_NGRAM_MAX_DRAFT": "15",
+    "MUSE_NGRAM_MIN_MATCH": "6",
+    "MUSE_NV4_STAGGER_GU": "1",
+    "MUSE_R7_FOLDED_GQA": "1",
+    "MUSE_RC7_TAIL": "1",
+    "MUSE_REPEAT_BREAKER": "1",
+    "MUSE_SPIN_SYNC": "1",
+    "MUSE_SWA_KV_PATCH": "1",
+    "MUSE_SWA_PATCH_RATIO": "0.10",
+    "MUSE_V4_GPACK": "1",
+}
 ROOT = Path(__file__).resolve().parents[1]
 LINUX_TAGS = {
     "py3-none-linux_x86_64",
@@ -194,24 +225,24 @@ def check_wheel(wheel: Path) -> None:
             profile = "seven/environment.json"
             if archive.read(f"{package}/{profile}") != (ROOT / "python/src/muse_inference" / profile).read_bytes():
                 raise ValueError("The packaged Seven profile differs from the release profile")
-            if local.endswith(R7_V7_SUFFIX):
+            if local.endswith(R10_SUFFIX):
                 hashes = {
-                    "libggml-hip.so": "890f29845582855279349c6dd10385771ca3632d73a3acf5c1e602a316234a54",
-                    "muse_glimmer_batching_worker": "403ccd7d1d621ef09d3314a59b80935cd561dcc626245d310e546ea119df014e",
+                    "libggml-hip.so": "c60ff86141d1f3c646a3ce02f64dce7852856d79414101f5810a08663e75de5b",
+                    "muse_glimmer_batching_worker": "10bdd6b6d02d362a7e53a785029e1a3737b418b32c8ce456ed173ddd7b746bd0",
                 }
                 for name, expected in hashes.items():
                     if hashlib.sha256(archive.read(prefix + name)).hexdigest() != expected:
-                        raise ValueError(f"Seven R7 v7 SHA-256 mismatch for {name}")
+                        raise ValueError(f"Seven r10 SHA-256 mismatch for {name}")
                 env = json.loads(archive.read(f"{package}/{profile}"))
-                for flag in ("MUSE_V4_GPACK", "MUSE_M510_FUSE", "MUSE_DOSA_V4", "MUSE_FOLDED_V4",
-                         "MUSE_DOWN_PREFETCH", "MUSE_DOSA_V5"):
-                    if env.get(flag) != "1":
-                        raise ValueError(f"Seven R7 v7 requires {flag}=1")
-                namespace = hashlib.sha256(f"r9.2(nvfp4):{hashes['libggml-hip.so']}".encode()).hexdigest()
+                for flag, value in R10_FLAGS.items():
+                    if env.get(flag) != value:
+                        raise ValueError(f"Seven r10 requires {flag}={value}")
+                namespace = hashlib.sha256(f"r10(nvfp4):{hashes['libggml-hip.so']}".encode()).hexdigest()
                 if env.get("MUSE_NV4_PREFIX_NAMESPACE") != namespace or any(
-                    key.startswith("MUSE_L4") for key in env
+                    key.startswith(("MUSE_L4_", "MUSE_EAGLE_REJECT_")) or key == "MUSE_PREFIX_SPILL_DIR"
+                    or str(value).startswith("/") for key, value in env.items()
                 ):
-                    raise ValueError("Invalid Seven R7 v7 cache profile")
+                    raise ValueError("Invalid Seven r10 cache profile")
             for asset in ("_native/libmuse_nv4_connected.so", "seven/target.ptg", "seven/environment.json"):
                 if not archive.getinfo(f"{package}/{asset}").file_size:
                     raise ValueError(f"Missing Seven payload: {asset}")

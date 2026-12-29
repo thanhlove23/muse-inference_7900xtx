@@ -1,8 +1,10 @@
 """Exercise the shipped catalog, CLI and backend with a tiny local Hub fixture."""
 
+import hashlib
 from pathlib import Path
 from unittest.mock import Mock
 
+import httpx
 import pytest
 from muse_inference import download, glimmer, resources, runtime
 from muse_inference.cli import main
@@ -47,11 +49,11 @@ def test_r7_preserves_legacy_files(hub, rocm_glimmer, monkeypatch, capsys):
     assert main(["serve"]) == 1
     assert "pull glimmer" in capsys.readouterr().err
     assert main(["serve", "--model", str(old)]) == 1
-    assert "Only Seven R7 v7 NVFP4" in capsys.readouterr().err
+    assert "Only Seven r10 NVFP4" in capsys.readouterr().err
     config = hub.state.parent / "legacy.toml"
     config.write_text(f'model = "{old}"\n')
     assert main(["serve", "--config", str(config)]) == 1
-    assert "Only Seven R7 v7 NVFP4" in capsys.readouterr().err
+    assert "Only Seven r10 NVFP4" in capsys.readouterr().err
     assert main(["pull", "--remove"]) == 0
     assert old.read_bytes() == b"old" and hub.state.read_text() == str(old)
 
@@ -70,7 +72,32 @@ def test_nested_vision_cannot_redirect_removal_through_a_symlink(hub, rocm_glimm
     assert model.exists() and vision.exists() and hub.state.exists()
 
 
-def test_seven_default_install_and_serve(hub, rocm_glimmer, monkeypatch, capsys):
+ASSET_PINS = {
+    "eagle3_v6_direct64k.bin": "6744968b3c3638525bfb6bab9b18491b42aef0ad6d11dee84d36eca7789dad5a",
+    "language.bin": "5a3996dcdaa1d94fdc7e083efa06534814d5fcfbfde5ebbdf59e70f058ecaf98",
+}
+
+
+@pytest.fixture
+def release_assets(monkeypatch):
+    monkeypatch.delenv("MUSE_R10_RELEASE_BASE_URL", raising=False)
+    requests = []
+    assets = {name: name.encode() for name in ASSET_PINS}
+
+    def respond(request):
+        assert request.method == "GET"
+        name = request.url.path.split("/")[-1]
+        if request.url.host != "cdn.invalid":
+            requests.append(str(request.url))
+            return httpx.Response(302, headers={"Location": f"https://cdn.invalid/{name}"})
+        return httpx.Response(200, content=assets[name])
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(download.httpx, "stream", client.stream)
+        yield requests, assets
+
+
+def test_seven_default_install_and_serve(hub, rocm_glimmer, monkeypatch, capsys, release_assets):
     from muse_inference import seven_convert
 
     source = download._model_source("glimmer")
@@ -78,7 +105,11 @@ def test_seven_default_install_and_serve(hub, rocm_glimmer, monkeypatch, capsys)
     assert source.directory == "native-nvfp4-r4"
     assert download.resolve_vision_variant("glimmer", enabled=False) == "native-nvfp4-text"
     assert download.resolve_vision_variant("glimmer") == "native-nvfp4"
-    assert set(source.sha256) == set(download.SEVEN_INPUTS)
+    requests, assets = release_assets
+    for variant in (source, download._model_source("glimmer", "native-nvfp4-text")):
+        assert set(variant.files) == set(variant.sha256)
+        assert ASSET_PINS.items() <= variant.sha256.items()
+    assert set(source.sha256) == download.SEVEN_INPUTS.keys() | ASSET_PINS.keys()
     assert source == rocm_glimmer
     assert all(filename != "native-int4/model.ptn" for filename, _ in download.SEVEN_INPUTS.values())
     hub.state.parent.mkdir()
@@ -100,9 +131,17 @@ def test_seven_default_install_and_serve(hub, rocm_glimmer, monkeypatch, capsys)
     hub.fetch.reset_mock()
     assert main(["pull", "glimmer", "--no-vision"]) == 0
     assert hub.fetch.call_count == 2 and download.default_model().vision is None
+    base = "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r10-nvfp4"
+    assert requests == [f"{base}/{name}" for name in assets]
+    assert main(["pull", "--list"]) == 0
+    assert "native-nvfp4-text [downloaded] [selected]" in capsys.readouterr().out
     assert main(["pull", "glimmer"]) == 0
     assert main(["pull", "glimmer"]) == 0
     assert hub.fetch.call_count == 3
+    assert len(requests) == 2
+    assert {call.args[1] for call in hub.fetch.call_args_list} == {
+        filename for filename, _ in download.SEVEN_INPUTS.values()
+    }
     assert all(c.kwargs["revision"] == source.revision for c in hub.fetch.call_args_list)
     serve = Mock()
     monkeypatch.setattr(runtime, "serve", serve)
@@ -115,6 +154,37 @@ def test_seven_default_install_and_serve(hub, rocm_glimmer, monkeypatch, capsys)
     assert "native-nvfp4 [recommended] [downloaded] [selected]" in capsys.readouterr().out
     assert main(["pull", "glimmer", "--remove"]) == 0
     assert not model.exists() and not hub.state.exists()
+    assert not any((model.parent / name).exists() for name in assets)
+
+
+@pytest.mark.parametrize("name", ASSET_PINS)
+def test_release_asset_sha256_and_atomic_repair(hub, rocm_glimmer, monkeypatch, release_assets, name):
+    requests, assets = release_assets
+    monkeypatch.setenv("MUSE_R10_RELEASE_BASE_URL", "https://mirror.invalid/r10/")
+    root = download._seven_root()
+    root.mkdir(parents=True)
+    contents = {file: assets.get(file, b"model") for file in rocm_glimmer.files}
+    pins = {file: hashlib.sha256(data).hexdigest() for file, data in contents.items()}
+    source = rocm_glimmer.model_copy(update={"sha256": pins})
+    for file, data in contents.items():
+        path = root / file
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(data)
+    target = root / name
+    target.write_bytes(b"previous")
+    hub.state.write_text("previous selection")
+    assets[name] = b"corrupt"
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        download._pull_seven(source, force=False)
+    assert target.read_bytes() == b"previous"
+    assert hub.state.read_text() == "previous selection"
+    assert {p.name for p in root.iterdir() if p.is_dir()} == {"vision"}
+    assets[name] = contents[name]
+    download._pull_seven(source, force=False)
+    assert target.read_bytes() == contents[name]
+    download._pull_seven(source, force=False)
+    assert requests == [f"https://mirror.invalid/r10/{name}"] * 2
+    hub.fetch.assert_not_called()
 
 
 @pytest.mark.parametrize("args", [["glimmer", "--remove"], ["--remove"]])
@@ -144,7 +214,7 @@ def test_remove_after_text_only_switch(hub, rocm_glimmer):
     text = download._model_source("glimmer", "native-nvfp4-text")
     download._save_default(root / "model.ptn", text)
     assert main(["pull", "glimmer", "--remove"]) == 0
-    assert not list(root.rglob("*.ptn")) and not hub.state.exists()
+    assert not any(p.is_file() for p in root.rglob("*")) and not hub.state.exists()
 
 
 def test_remove_refuses_redirected_export(hub, rocm_glimmer):
