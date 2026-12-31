@@ -115,10 +115,16 @@ DoSA에서도 `MUSE_EN_THINK_PROMPT=0 muse-inference serve --mode dosa`로 끌 �
 | 재부팅 후 저장된 채팅에서 원문을 복원해 보낸 경우 | 빈 캐시에서 다시 찾아 발췌합니다. |
 | 재부팅 후 파일 이름이나 요약만 보낸 경우 | 원래 배송표에서 발췌할 수 없습니다. |
 | 배송표가 빠지고 새 질문만 남은 대화 | 캐시가 남아 있어도 발췌를 건너뜁니다. |
+| 사용 가능한 도구 목록만 포함된 일반 문답 | 도구를 끄지 않아도 발췌합니다. |
+| 도구 호출 기록, 도구 결과, 이미지가 포함된 대화 | 발췌를 건너뜁니다. |
 
 앱이 이전 대화를 함께 보내면 사용자는 질문만 입력하면 됩니다. API로 직접 요청할 때는 `messages`에 원문을 남겨 두세요.
 본문과 질문을 한 메시지로 보낼 때는 줄을 바꿔 질문하세요. 짧은 후속 질문에는 긴 사용자 메시지 중 가장 최근 것 하나를 검색합니다.
 시스템 지시와 모델 답변은 발췌하지 않습니다.
+
+**Pi에서 `/resume`을 쓰는 경우** 대화를 열 때 Pi가 저장한 기록을 읽습니다. 첫 질문을 보내면 Muse가 전달받은 본문을 검색한 뒤 모델이 입력을 처리합니다.
+에이전트가 본문을 요약해 버렸거나 파일을 읽은 도구의 결과에만 본문이 있다면 원래 행을 발췌할 수 없습니다.
+Pi, OpenCode, Hermes, OMP에서 일반 텍스트로 붙여 넣은 배송표와 첫 후속 질문을 확인했습니다. 서버는 앱 이름과 관계없이 `content` 문자열과 텍스트 전용 블록 목록을 처리합니다.
 
 CPU가 PHOTON 방식으로 질문과 단어가 겹치는 원문을 최대 3줄, 줄당 48토큰까지 찾아 이번 질문 바로 앞에 붙입니다.
 질문 앞의 텍스트가 직전 색인과 완전히 같으면 CPU에 저장해 둔 토큰 ID를 검색하고 글자 위치를 이용해 원문에서 줄을 복사합니다.
@@ -128,11 +134,13 @@ GPU의 KV 캐시는 모델의 계산을 재사용하는 데 쓰입니다. 요청
 
 Both modes search the text in the current request on the CPU. For a short follow-up, include the most recent long user message in `messages`.
 After a restart the server can rebuild the index from the original text. A session ID, summary or filename alone cannot restore the original rows.
+In Pi, the first follow-up after `/resume` sends the restored conversation. The server accepts strings and lists of plain text blocks, including requests that only declare available tools.
+Any tool calls, tool results or media in the submitted history disable excerpts. A document available only as a tool result is ineligible.
 An exact prefix match lets the CPU reuse token IDs and character offsets. Neither this index nor the GPU KV cache can recover a document omitted from the request.
 
 검색할 접두부가 32,768토큰 이하이거나 짧은 질문과 일치하는 행이 없으면 발췌를 추가하지 않습니다.
 질문부터 채팅 템플릿 끝까지 256토큰 안에 들어야 하고, 발췌를 붙인 뒤에도 같은 제한을 만족해야 합니다.
-도구, 이미지, 구조화 응답, 토큰 단위 세션 재생, 긴 질문, 컨텍스트가 부족한 경우에도 원래 입력을 유지합니다.
+강제 도구 선택, 멀티미디어, 구조화 응답, 토큰 단위 세션 재생, 긴 질문, 컨텍스트가 부족한 경우에도 원래 입력을 유지합니다.
 발췌가 추가되면 모델의 입력 토큰 수에 포함됩니다. CPU 검색 시간은 요청 시간에 포함됩니다.
 네이티브 어휘 검색은 Nefon의 MIT 라이선스 구현을 사용하며 저작권 고지는 패키지의 `THIRD_PARTY_NOTICES`에 있습니다.
 

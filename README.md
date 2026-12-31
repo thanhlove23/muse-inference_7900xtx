@@ -19,9 +19,13 @@
 
 **Automatic excerpts** are on in both modes. Send a long shipping schedule once. Ask “When is the Seoul delivery?” and then “When is the Busan delivery?” The server finds the Busan row and shows it to the model again.
 
-**재부팅 후에도** 저장한 채팅을 열고 질문만 입력하면 됩니다. 단, 채팅 앱이 이전 문서의 원문을 서버에 함께 보내야 합니다. 요약이나 파일 이름만 보내면 원문을 찾을 수 없습니다.
+**재부팅 후에도** 저장한 채팅을 열고 질문만 입력하면 됩니다. 앱이 이전 원문을 함께 보내야 합니다. 요약이나 파일 이름만으로는 원문을 찾을 수 없습니다.
 
 **After a restart**, reopen the saved chat and ask your next question. Your app must send the original document with the conversation. A summary or filename alone cannot supply the original lines.
+
+**Pi · OpenCode · Hermes · OMP**에서도 도구를 끄지 않고 일반 문답에 쓸 수 있습니다. Pi에서 `/resume`으로 대화를 열면 첫 질문을 보낼 때 발췌합니다. 요청에 실제 도구 호출·결과나 이미지가 들어 있으면 건너뜁니다.
+
+**Pi, OpenCode, Hermes and OMP** can keep tools enabled for text chats. In Pi, excerpts run when you ask your first question after `/resume`. Requests containing tool calls, tool results or images skip extraction.
 
 API · 질문 앞의 내용이 32,768토큰을 넘을 때 작동합니다. `messages`에 원문을 남겨 두세요.<br>
 API · Excerpts require more than 32,768 tokens before the question. Keep the original document in `messages`.

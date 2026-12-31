@@ -5,7 +5,8 @@ from types import SimpleNamespace
 import pytest
 from muse_inference import cli, config, glimmer, resources
 from muse_inference._attention import profile
-from muse_inference._excerpt import Source, _lines, choose_lines, source_for
+from muse_inference._excerpt import Source, _lines, choose_lines, request_context, source_for
+from muse_inference._vendor.llm_server.protocol import ChatCompletionRequest
 
 
 def user(text):
@@ -106,6 +107,61 @@ def test_follow_up_uses_latest_long_user_message_in_this_request():
     assert source_for(turns) == Source(recent.content.rstrip(), question.content)
     assert source_for(turns[-3:]) is None
     assert source_for([question]) is None
+
+
+def pi_follow_up(*, with_tools=True, history=(), **options):
+    document = "기타 지역 배송 예정\n" * 3500 + "서울 배송일 3월 4일"
+    messages = [
+        {"role": "system", "content": "Answer the question."},
+        {"role": "user", "content": [{"type": "text", "text": document}]},
+        {"role": "assistant", "content": "배송표를 확인했습니다."},
+        *history,
+        {"role": "user", "content": [{"type": "text", "text": "서울 "}, {"type": "text", "text": "배송일은?"}]},
+    ]
+    tools = [{"type": "function", "function": {"name": name}} for name in ("read", "bash", "edit", "write")]
+    req = ChatCompletionRequest(messages=messages, tools=tools if with_tools else None,
+                                stream=True, max_tokens=65536, **options)
+    return req, Source(document, "서울 배송일은?")
+
+
+@pytest.mark.parametrize("with_tools", [True, False])
+def test_pi_plain_follow_up_with_optional_tool_definitions(with_tools):
+    req, expected = pi_follow_up(with_tools=with_tools)
+    initial = req.model_dump()
+    assert request_context(req, 262144) == (expected, 196608)
+    assert req.model_dump() == initial
+    assert request_context(req.model_copy(update={"messages": req.messages[-1:]}), 262144) is None
+
+
+def test_plain_strings_with_available_tools_can_use_excerpts():
+    req, expected = pi_follow_up(tool_choice="auto")
+    req.messages[1].content = expected.text
+    req.messages[-1].content = expected.question
+    assert request_context(req, 262144) == (expected, 196608)
+
+
+@pytest.mark.parametrize("history", [
+    {"role": "assistant", "content": "", "tool_calls": [{"id": "t", "function": {"name": "read"}}]},
+    {"role": "tool", "tool_call_id": "t", "content": "file data"},
+    {"role": "assistant", "content": "file data", "tool_call_id": "t"},
+    {"role": "user", "content": [{"type": "text", "text": "see"}, {"type": "image_url", "image_url": {}}]},
+    {"role": "user", "content": [{"type": "text", "text": "mixed", "image_url": {}}]},
+    {"role": "user", "content": [{"type": "video_url", "video_url": {}}]},
+    {"role": "user", "content": [{"type": "text", "text": 42}]},
+    {"role": "user", "content": [{"type": "tool_result", "text": "data"}]},
+])
+def test_pi_non_text_or_tool_history_keeps_original_input(history):
+    req, _ = pi_follow_up(history=[history])
+    assert request_context(req, 262144) is None
+
+
+@pytest.mark.parametrize("options", [
+    {"tool_choice": "required"}, {"tool_choice": {"type": "function", "function": {"name": "read"}}},
+    {"response_format": {"type": "json_schema"}},
+])
+def test_pi_forced_tool_or_formatted_response_skips_excerpts(options):
+    req, _ = pi_follow_up(**options)
+    assert request_context(req, 262144) is None
 
 
 def test_line_order_and_exclusions():
