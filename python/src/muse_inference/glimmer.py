@@ -23,7 +23,7 @@ from .catalog import DFLASH_DRAFTS, EAGLE3_LANG, EAGLE3_PACK
 from .config import Settings
 from .dflash_bf16 import maybe_compact_dflash_bf16
 from .resources import installed_backend, installed_rocm_version, native_dir, resource_path
-from .vram_budget import auto_fit_context, default_vision_device
+from .vram_budget import auto_fit_context, context_namespace, default_vision_device
 
 
 def supports_images(model: Path) -> bool:
@@ -308,7 +308,7 @@ def server_options(model: Path, settings: Settings) -> list[str]:
     backend = "native" if native else "cuda" if platform.system() == "Linux" else "mlx"
     options = [
         "--worker-bin",
-        str(native_dir() / settings.worker),
+        str(native_dir(settings.mode) / settings.worker),
         "--model-path",
         str(model),
         "--tokenizer-path",
@@ -588,7 +588,7 @@ def check_seven_gpu(*, downloading: bool = False) -> None:
     if downloading and "gfx1100" in visible:
         return
     raise ValueError(
-        f"Seven r10 requires gfx1100 (RX 7900 XTX). Visible GPU architectures: {', '.join(sorted(visible))}. "
+        f"Seven r14 requires gfx1100 (RX 7900 XTX). Visible GPU architectures: {', '.join(sorted(visible))}. "
         "Use ROCR_VISIBLE_DEVICES to select a gfx1100 GPU."
     )
 
@@ -703,7 +703,7 @@ def resolve_native_device(settings: Settings, env: dict[str, str] | None = None)
     """Choose the GPU or the CPU from the devices the worker can load in its environment env."""
     if settings.native_device == "cpu":
         return settings
-    result = probe_native_devices(native_dir() / settings.worker, env)
+    result = probe_native_devices(native_dir(settings.mode) / settings.worker, env)
     return choose_native_device(settings, None if result is None else parse_device_report(result))
 
 
@@ -711,7 +711,7 @@ def native_rocm_worker_environment(settings: Settings, base_env: dict[str, str] 
     """Isolate worker defaults from the API process and preserve explicit overrides."""
     env = dict(os.environ if base_env is None else base_env)
     env = use_rocm_runtime(env) or env
-    native = str(native_dir())
+    native = str(native_dir(settings.mode))
     paths = env.get("LD_LIBRARY_PATH", "").split(os.pathsep)
     env["LD_LIBRARY_PATH"] = os.pathsep.join([native, *(x for x in paths if x and x != native)])
     single = settings.concurrency == 1
@@ -776,18 +776,21 @@ def require_seven_model(model: Path) -> None:
     from .resources import seven_only
 
     if seven_only() and not is_seven_model(model):
-        raise ValueError("Only Seven r10 NVFP4 is supported. Run muse-inference pull glimmer.")
+        raise ValueError("Only Seven r14 NVFP4 is supported. Run muse-inference pull glimmer.")
 
 
 @contextlib.contextmanager
-def serving_environment(model: Path):
+def serving_environment(model: Path, mode: str = "dense"):
     """Scope Seven settings to this server, including its native child processes."""
     require_seven_model(model)
     if not is_seven_model(model):
         yield
         return
-    profile = json.loads(Path(__file__).with_name("seven").joinpath("environment.json").read_text())
-    profile["MUSE_W3_VD_HIP_PATH"] = str(native_dir() / "libggml-hip.so")
+    from ._attention import profile as attention_profile
+
+    defaults = json.loads(Path(__file__).with_name("seven").joinpath("environment.json").read_text())
+    profile = attention_profile(mode, defaults)
+    profile["MUSE_W3_VD_HIP_PATH"] = str(native_dir(mode) / "libggml-hip.so")
     pack = model.parent / EAGLE3_PACK
     language = model.parent / EAGLE3_LANG
     eagle_paths = {
@@ -797,10 +800,13 @@ def serving_environment(model: Path):
     }
     if pack.is_file() and language.is_file():
         profile.update(eagle_paths)
-    previous = {key: os.environ.get(key) for key in profile.keys() | eagle_paths.keys()}
+    # Keep local tuning switches out of the pinned kernel profile.
+    direct = {name for name in os.environ if name.startswith(("MUSE_KV_DIRECT_", "MUSE_KEEP_", "MUSE_LAB_"))}
+    direct.add("NEFON_NO_PHOTON_BM25_MMR")
+    previous = {key: os.environ.get(key) for key in profile.keys() | eagle_paths.keys() | direct}
     try:
         # Ignore inherited paths from another model when falling back to DFlash-2.
-        for key in eagle_paths.keys() - profile.keys():
+        for key in (eagle_paths.keys() | direct) - profile.keys():
             os.environ.pop(key, None)
         os.environ.update(profile)
         yield
@@ -818,14 +824,20 @@ def build_app(model: Path, settings: Settings, *, api_dialect: str, evict_idle_s
     require_seven_model(model)
     if is_seven_model(model):
         if installed_backend() != "rocm" or settings.native_device == "cpu":
-            raise ValueError("Seven r10 requires ROCm and a gfx1100 GPU")
+            raise ValueError("Seven r14 requires ROCm and a gfx1100 GPU")
         check_seven_gpu()
         if settings.concurrency != 1 or settings.native_kv_storage != "fp16":
-            raise ValueError("Seven r10 requires concurrency 1 and native FP16 KV storage")
-        if not (native_dir() / "libmuse_nv4_connected.so").is_file():
-            raise ValueError("Seven r10 engine missing. Reinstall the RDNA3 package.")
+            raise ValueError("Seven r14 requires concurrency 1 and native FP16 KV storage")
+        if not (native_dir(settings.mode) / "libmuse_nv4_connected.so").is_file():
+            raise ValueError("Seven r14 engine missing. Reinstall the RDNA3 package.")
         settings = settings.model_copy(update={"native_device": "gpu"})
-        print("Seven r10 (c60ff86141): NVFP4 / gfx1100 / global NVFP4 KV / rolling FP16", file=sys.stderr)
+        from .resources import verify_backend
+
+        if settings.worker != "muse_glimmer_batching_worker":
+            raise ValueError("This package requires the bundled worker")
+        hip_id = verify_backend(settings.mode)
+        label = "B (DoSA + full query + R7)" if settings.mode == "dosa" else "R13 Dense"
+        print(f"mode={settings.mode} / {label} + auto excerpt / HIP={hip_id} / NVFP4 / gfx1100", file=sys.stderr)
     if model.suffix == ".ptn" and not native_serving_supported():
         raise ValueError("This installation cannot serve .ptn models: its worker lacks ExecuTorch's native backend.")
     if model.suffix == ".ptn" and platform.system() == "Linux":
@@ -837,6 +849,9 @@ def build_app(model: Path, settings: Settings, *, api_dialect: str, evict_idle_s
     if evict_idle_sessions:
         options.append("--evict-idle-sessions")
     args = serving._parse_args(options)
+    if worker_env and worker_env.get("MUSE_NV4_GLOBAL_KV") == "official-v1":
+        namespace = worker_env["MUSE_NV4_PREFIX_NAMESPACE"]
+        worker_env["MUSE_NV4_PREFIX_NAMESPACE"] = context_namespace(namespace, args.max_context)
     # The released 1.0 server used ExecuTorch's patched template (not the HF file).
     # Keep that exact renderer and normalization only for the bundled 1.0 directory.
     if Path(args.hf_tokenizer).resolve() == resource_path("tokenizers/glimmer_1_0").resolve():

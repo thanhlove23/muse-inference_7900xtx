@@ -154,7 +154,7 @@ def serve(
                         raise
             if not listeners:
                 raise OSError(f"No supported listening addresses for {settings.host!r}")
-        if not (native_dir() / settings.worker).is_file():
+        if not (native_dir(settings.mode) / settings.worker).is_file():
             raise ValueError("Native runtime missing. Reinstall muse-inference.")
         import uvicorn
 
@@ -162,7 +162,7 @@ def serve(
         from ._vendor.llm_server.worker_client import WorkerError
         from .timings import RequestMetrics, TimingHeaders
 
-        stack.enter_context(glimmer.serving_environment(model))
+        stack.enter_context(glimmer.serving_environment(model, settings.mode))
         app = glimmer.build_app(model, settings, api_dialect=api_dialect, evict_idle_sessions=evict_idle_sessions)
         hud = app.state.telemetry
         app.state.telemetry = RequestMetrics(hud if hud is not None else Metrics(), hud is not None)

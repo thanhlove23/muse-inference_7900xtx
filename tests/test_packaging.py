@@ -337,7 +337,7 @@ def test_cuda_video_wheel_must_link_ffmpeg_and_include_its_source_notice(tmp_pat
 
 
 @pytest.mark.parametrize(("backend", "system", "suffix"), [
-    ("rocm", "Linux", "+rocm10.0.rdna3.r10.nvfp4"), ("cuda", "Linux", ""), (None, "Linux", "+rocm10.0.rdna3.r10.nvfp4"),
+    ("rocm", "Linux", "+rocm10.0.rdna3.r14.nvfp4"), ("cuda", "Linux", ""), (None, "Linux", "+rocm10.0.rdna3.r14.nvfp4"),
     # Only Linux builds read the backend variable; a Mac build stays the Metal wheel.
     ("rocm", "Darwin", ""),
 ])
@@ -407,7 +407,7 @@ def test_the_install_check_covers_what_the_installation_serves(tmp_path, monkeyp
     for name in {profile.worker for profile in profiles if profile.worker}:
         (native / name).write_bytes(b"")
         (native / name).chmod(0o755)
-    monkeypatch.setattr(glimmer, "native_dir", lambda: native)
+    monkeypatch.setattr(glimmer, "native_dir", lambda mode="dense": native)
     monkeypatch.chdir(tmp_path)
     scope = {}
     exec(check, scope)
@@ -437,7 +437,7 @@ def test_the_install_check_reads_each_exports_model_not_its_neighbours(tmp_path,
     for worker in ("muse_glimmer_batching_worker", "cuda_only_worker"):
         (native / worker).write_bytes(b"")
         (native / worker).chmod(0o755)
-    monkeypatch.setattr(glimmer, "native_dir", lambda: native)
+    monkeypatch.setattr(glimmer, "native_dir", lambda mode="dense": native)
     monkeypatch.chdir(tmp_path)
     scope = {}
     exec(check, scope)
@@ -466,7 +466,7 @@ def test_installed_package_uses_its_own_shared_resources(tmp_path, mode):
     )
     shutil.copytree(root / "tokenizers", project / "tokenizers")
     (project / "packaging").mkdir()
-    for name in ("rocm.py", "seven-gfx1100.zip"):
+    for name in ("rocm.py", "seven-gfx1100.zip", "seven-dosa-gfx1100.zip"):
         shutil.copy2(root / "packaging" / name, project / "packaging" / name)
     shared = project / "default_config.toml"
     shared.write_text(shared.read_text().replace("port = 8080", "port = 8082"))
@@ -504,6 +504,11 @@ def test_installed_package_uses_its_own_shared_resources(tmp_path, mode):
             with zipfile.ZipFile(project / "packaging/seven-gfx1100.zip") as payload:
                 native_files = [n.split("/_native/")[1] for n in archive.namelist() if "/_native/" in n]
                 assert sorted(native_files) == sorted(payload.namelist())
+                with zipfile.ZipFile(project / "packaging/seven-dosa-gfx1100.zip") as pair:
+                    assert set(pair.namelist()) == {"libggml-hip.so", "muse_glimmer_batching_worker"}
+                    for name in native_files:
+                        expected = pair if name in pair.namelist() else payload
+                        assert archive.read("muse_inference/_native_dosa/" + name) == expected.read(name)
         assert not any(name.endswith("/removed_module.py") for name in archive.namelist())
         assert not any("muse_glimmer" in Path(name).parts for name in archive.namelist())
         metadata_name = next(
@@ -512,7 +517,7 @@ def test_installed_package_uses_its_own_shared_resources(tmp_path, mode):
         metadata = Parser().parsestr(archive.read(metadata_name).decode())
         description = metadata.get_payload()
         repository = "https://github.com/thanhlove23/muse-inference_7900xtx"
-        release = "r10-nvfp4"
+        release = "r14-nvfp4"
         assert description.startswith("# muse-inference")
         assert f"{repository}/blob/{release}/docs/seven-r4.md" in description
         if platform.system() == "Linux":

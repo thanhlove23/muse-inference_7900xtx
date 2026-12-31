@@ -13,6 +13,7 @@ recursive-include packaging/licenses *
 prune third-party/executorch
 global-exclude .git __pycache__ *.pyc
 prune python/src/muse_inference/_native
+prune python/src/muse_inference/_native_dosa
 recursive-include python/src/muse_inference/_vendor *.jinja *.py LICENSE *.json
-include packaging/seven-gfx1100.zip
+include packaging/seven-gfx1100.zip packaging/seven-dosa-gfx1100.zip
 recursive-include python/src/muse_inference/seven *.ptg *.json

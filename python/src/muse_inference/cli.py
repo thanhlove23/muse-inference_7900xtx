@@ -17,7 +17,7 @@ CLIENTS = ("muse", "pi", "omp", "hermes", "opencode", "open-webui")
 UNADVERTISED_SETTINGS = frozenset({
     "tokenizer", "kv_storage", "helion_kernels", "helion_attention", "device_optimized_linears", "native_device",
     "native_dflash_on_cpu", "dflash_draft", "native_dflash_stats", "native_dflash_max_verify_rows",
-    "native_cpu_threads", "native_kv_storage", "native_vision_ptn", "default_max_tokens",
+    "native_cpu_threads", "native_kv_storage", "native_vision_ptn", "default_max_tokens", "mode",
 })
 
 
@@ -59,7 +59,7 @@ Run muse-inference pull --help or muse-inference serve --help for options.""",
     command = commands.add_parser(
         "pull", help="Download or select a model", allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Download Glimmer 1.5 NVFP4 for Seven r10 with EAGLE-3 v6, DFlash-2 and optional CPU vision.",
+        description="Download Glimmer 1.5 NVFP4 for Seven r14 with EAGLE-3 v6, DFlash-2 and optional CPU vision.",
         epilog="""Examples:
   muse-inference pull --list
   muse-inference pull glimmer
@@ -107,13 +107,14 @@ Run muse-inference pull --help or muse-inference serve --help for options.""",
     cpu_dflash = Settings.model_fields["native_dflash_on_cpu"].default
     cpu_dflash_mode = "on" if cpu_dflash is True else "off" if cpu_dflash is False else "unavailable"
     command = commands.add_parser(
-        "serve", help="Start the local server",
+        "serve", help="Start the local server", allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Serve the selected NVFP4 model or a local Seven r10 NVFP4 model.\n"
+        description="Serve the selected NVFP4 model or a local Seven r14 NVFP4 model.\n"
         "A server started for a script\n"
         "or client stops when it exits. Stop a standalone server with Ctrl+C.",
         epilog="""Examples:
   muse-inference serve
+  muse-inference serve --mode dosa
   muse-inference serve opencode
   muse-inference serve foo.py
   muse-inference serve --port 8001 foo.py -- --count 3
@@ -125,7 +126,7 @@ both override the selected model's defaults. Temperature and max_tokens are set
 by the client on each request.""",
     )
     command.add_argument("--config", type=Path, help="TOML overrides; read only when explicitly supplied")
-    command.add_argument("--model", help="Seven r10 NVFP4 model.ptn or its directory; "
+    command.add_argument("--model", help="Seven r14 NVFP4 model.ptn or its directory; "
         "otherwise use the selected model")
     command.add_argument(
         "--tokenizer", type=tokenizer_folder, metavar="DIR",
@@ -139,8 +140,12 @@ by the client on each request.""",
         help="Launch a client using the local server",
     )
     command.add_argument("--host", help=f"Listening address (default: {default_value('host')})")
+    if seven:
+        from ._attention import add_mode_argument
+
+        add_mode_argument(command)
     command.add_argument("--port", type=int, help=f"Listening port (default: {default_value('port')})")
-    command.add_argument("--context", type=int, help=f"Tokens per conversation (default: selected model's context, otherwise {default_value('context')})")
+    command.add_argument("--context", type=int, help=f"Tokens per conversation (Seven auto-fits VRAM up to 262144 by default, other profiles use the model or {default_value('context')})")
     command.add_argument(
         "--default-max-tokens",
         type=int,
@@ -149,7 +154,7 @@ by the client on each request.""",
     )
     command.add_argument(
         "--concurrency", type=int, choices=[1] if seven else None,
-        help="Seven r10 supports one active session." if seven else "Number of concurrent sessions.",
+        help="Seven r14 supports one active session." if seven else "Number of concurrent sessions.",
     )
     command.add_argument("--prefix-cache-entries", type=int, help=f"Cached prompt prefixes; 0 disables caching (default: {default_value('prefix_cache_entries')})")
     command.add_argument(
@@ -195,7 +200,7 @@ by the client on each request.""",
     command.add_argument(
         "--native-kv-storage",
         choices=["fp16"] if seven else ["fp16", "q4_1"],
-        help="Seven r10 KV cache: 13 global layers use NVFP4, 39 rolling layers and 5 draft layers use FP16."
+        help="Seven r14 KV cache: 13 global layers use NVFP4, 39 rolling layers and 5 draft layers use FP16."
         if seven else "KV cache of .ptn models: fp16 is unquantized (F16 on a GPU); q4_1 packs the full-attention "
         f"layers in Q4_1 and needs a launcher that supports it (default: {default_value('native_kv_storage')})",
     )

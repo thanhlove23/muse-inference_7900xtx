@@ -10,10 +10,13 @@
 # the package resources. Worker names refer to executables in the package.
 # Example: muse-inference serve --model /path/model.ptn --config ./config.toml
 
-# Seven r10 NVFP4 model.ptn or the directory that contains it.
+# Seven r14 NVFP4 model.ptn or the directory that contains it.
 # Alternatively, pass --model. If neither is set, serve uses
 # the model from the last successful muse-inference pull (without downloading).
 # model = "/absolute/path/to/model.ptn"
+
+# Dense attention and automatic excerpts are the default. Use --mode dosa to enable sparse attention.
+mode = "dense"
 
 # Serving profile for a local Glimmer 1.5 export supplied with --model.
 # Catalog models supply their own API ID and can override these assets.
@@ -95,9 +98,9 @@ helion_kernels = true
 
 # .ptn models (ExecuTorch's native backend).
 [backends.native]
-# Seven r10 requires a gfx1100 GPU.
+# Seven r14 requires a gfx1100 GPU.
 device = "auto"
-# Leave this baseline at fp16. Seven r10 stores the 13 global K/V layers in NVFP4.
+# Leave this baseline at fp16. Seven r14 stores the 13 global K/V layers in NVFP4.
 # The 39 rolling local layers and 5 DFlash2 draft layers use FP16.
 kv_cache = "fp16"
 # DFlash on a GPU when a draft is set or found next to the model.

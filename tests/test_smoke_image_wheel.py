@@ -71,7 +71,7 @@ def test_swapped_worker_is_not_the_installed_wheel(tmp_path, monkeypatch):
     monkeypatch.setattr(smoke, "sys", SimpleNamespace(flags=SimpleNamespace(isolated=True)))
     monkeypatch.setattr(smoke.sysconfig, "get_path", lambda key: str(tmp_path))
     monkeypatch.setattr(smoke.runtime, "__file__", str(package / "runtime.py"))
-    monkeypatch.setattr(smoke.runtime, "native_dir", lambda: package / "_native")
+    monkeypatch.setattr(smoke.runtime, "native_dir", lambda mode="dense": package / "_native")
     monkeypatch.setattr(smoke, "version", lambda _: "fixture")
     worker = package / "_native/muse_glimmer_batching_worker"
     wheel = tmp_path / "fixture.whl"

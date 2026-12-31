@@ -49,11 +49,11 @@ def test_r7_preserves_legacy_files(hub, rocm_glimmer, monkeypatch, capsys):
     assert main(["serve"]) == 1
     assert "pull glimmer" in capsys.readouterr().err
     assert main(["serve", "--model", str(old)]) == 1
-    assert "Only Seven r10 NVFP4" in capsys.readouterr().err
+    assert "Only Seven r14 NVFP4" in capsys.readouterr().err
     config = hub.state.parent / "legacy.toml"
     config.write_text(f'model = "{old}"\n')
     assert main(["serve", "--config", str(config)]) == 1
-    assert "Only Seven r10 NVFP4" in capsys.readouterr().err
+    assert "Only Seven r14 NVFP4" in capsys.readouterr().err
     assert main(["pull", "--remove"]) == 0
     assert old.read_bytes() == b"old" and hub.state.read_text() == str(old)
 
@@ -80,7 +80,7 @@ ASSET_PINS = {
 
 @pytest.fixture
 def release_assets(monkeypatch):
-    monkeypatch.delenv("MUSE_R10_RELEASE_BASE_URL", raising=False)
+    monkeypatch.delenv("MUSE_R14_RELEASE_BASE_URL", raising=False)
     requests = []
     assets = {name: name.encode() for name in ASSET_PINS}
 
@@ -131,7 +131,7 @@ def test_seven_default_install_and_serve(hub, rocm_glimmer, monkeypatch, capsys,
     hub.fetch.reset_mock()
     assert main(["pull", "glimmer", "--no-vision"]) == 0
     assert hub.fetch.call_count == 2 and download.default_model().vision is None
-    base = "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r10-nvfp4"
+    base = "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r14-nvfp4"
     assert requests == [f"{base}/{name}" for name in assets]
     assert main(["pull", "--list"]) == 0
     assert "native-nvfp4-text [downloaded] [selected]" in capsys.readouterr().out
@@ -160,7 +160,7 @@ def test_seven_default_install_and_serve(hub, rocm_glimmer, monkeypatch, capsys,
 @pytest.mark.parametrize("name", ASSET_PINS)
 def test_release_asset_sha256_and_atomic_repair(hub, rocm_glimmer, monkeypatch, release_assets, name):
     requests, assets = release_assets
-    monkeypatch.setenv("MUSE_R10_RELEASE_BASE_URL", "https://mirror.invalid/r10/")
+    monkeypatch.setenv("MUSE_R14_RELEASE_BASE_URL", "https://mirror.invalid/r14/")
     root = download._seven_root()
     root.mkdir(parents=True)
     contents = {file: assets.get(file, b"model") for file in rocm_glimmer.files}
@@ -183,7 +183,7 @@ def test_release_asset_sha256_and_atomic_repair(hub, rocm_glimmer, monkeypatch, 
     download._pull_seven(source, force=False)
     assert target.read_bytes() == contents[name]
     download._pull_seven(source, force=False)
-    assert requests == [f"https://mirror.invalid/r10/{name}"] * 2
+    assert requests == [f"https://mirror.invalid/r14/{name}"] * 2
     hub.fetch.assert_not_called()
 
 

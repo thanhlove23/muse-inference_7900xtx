@@ -218,7 +218,7 @@ def _check_servable(model: str, export: str) -> None:
 def missing_model_hint() -> str:
     """What serve asks for when no model is set or pulled: this build's catalog route or a local model."""
     if installed_backend() == "rocm":
-        return "Only Seven r10 NVFP4 is supported. Run muse-inference pull glimmer."
+        return "Only Seven r14 NVFP4 is supported. Run muse-inference pull glimmer."
     return "Run muse-inference pull glimmer or pass --model /path/to/model.pte."
 
 
@@ -303,11 +303,11 @@ SEVEN_INPUTS = {
     "vision/vision.ptn": ("native-int4/vision/vision.ptn", "552f32ff3c4a9747b8649daa8f8cd044bc26463c5910c9f381ffb010ceb4c799"),
 }
 SEVEN_RELEASE_ASSETS = {EAGLE3_PACK, EAGLE3_LANG}
-R10_RELEASE_BASE_URL = "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r10-nvfp4"
+R14_RELEASE_BASE_URL = "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r14-nvfp4"
 
 
 def _download_seven_asset(name: str, result: Path) -> None:
-    base = os.environ.get("MUSE_R10_RELEASE_BASE_URL", R10_RELEASE_BASE_URL).rstrip("/")
+    base = os.environ.get("MUSE_R14_RELEASE_BASE_URL", R14_RELEASE_BASE_URL).rstrip("/")
     print(f"Fetching and verifying {name}", flush=True)
     with httpx.stream("GET", f"{base}/{name}", follow_redirects=True, timeout=60) as response:
         response.raise_for_status()
@@ -340,7 +340,7 @@ def _pull_seven(source: ModelSource, force: bool) -> Path:
                 raise ValueError(f"Unexpected link in Seven export: {dst}")
             expected = source.sha256[name]
             if not force and dst.is_file() and _sha256(dst) == expected:
-                print(f"Verified cached Seven r10 {name}", flush=True)
+                print(f"Verified cached Seven r14 {name}", flush=True)
                 continue
             result = Path(scratch) / dst.name
             if name in SEVEN_RELEASE_ASSETS:
@@ -351,10 +351,10 @@ def _pull_seven(source: ModelSource, force: bool) -> Path:
                 raw = Path(hf_hub_download(source.repo_id, filename, revision=source.revision, force_download=force))
                 if _sha256(raw) != digest:
                     raise ValueError(f"SHA-256 mismatch for {filename}. Retry with --force.")
-                print(f"Preparing Seven r10 {name} ...", flush=True)
+                print(f"Preparing Seven r14 {name} ...", flush=True)
                 builders[name](raw, result)
             if _sha256(result) != expected:
-                raise ValueError(f"Seven r10 SHA-256 mismatch for {name}")
+                raise ValueError(f"Seven r14 SHA-256 mismatch for {name}")
             dst.parent.mkdir(exist_ok=True)
             result.replace(dst)
     model = root / "model.ptn"

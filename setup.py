@@ -31,26 +31,35 @@ SHARED_DATA = (
 )
 
 
-def install_seven(package):
-    """Use only the attested r10 payload, even on a checkout with old build products."""
-    archive = root / "packaging/seven-gfx1100.zip"
+def _payload(name, expected):
+    archive = root / "packaging" / name
     with archive.open("rb") as f:
-        if hashlib.file_digest(f, "sha256").hexdigest() != "a0853f08762bae4dbbf5d69d612956f22093ccbe2712577c47497ba99b9c5c0d":
-            raise ValueError("Seven r10 native payload checksum mismatch")
+        if hashlib.file_digest(f, "sha256").hexdigest() != expected:
+            raise ValueError(f"Seven r14 native payload checksum mismatch: {name}")
         with zipfile.ZipFile(f) as bundle:
-            native = package / "_native"
-            native.mkdir(parents=True, exist_ok=True)
-            if native.is_symlink():
-                raise ValueError("Refusing to install into a symlinked native directory")
-            extras = {file.name for file in native.iterdir()} - set(bundle.namelist())
-            if extras:
-                raise ValueError(f"Unexpected files in {native}: {sorted(extras)}. Use a clean checkout.")
-            for name in bundle.namelist():
-                dest = native / name
-                if dest.is_symlink():
-                    raise ValueError(f"Refusing symlink in native payload: {dest}")
-                dest.write_bytes(bundle.read(name))
-                dest.chmod(0o755 if name == "muse_glimmer_batching_worker" else 0o644)
+            return {entry: bundle.read(entry) for entry in bundle.namelist()}
+
+
+def install_seven(package):
+    """Expand both attested backends. Only the worker and HIP library differ."""
+    base = _payload("seven-gfx1100.zip", "5f7a4b2fecf53eba97d328e69659be4e46d06930f52add7c8914dcd577655d86")
+    pair = _payload("seven-dosa-gfx1100.zip", "f33a2a82754e1385a8f70c347096ef2b1dcf864afbbbb154c965ca6a484cb1c0")
+    if pair.keys() != {"libggml-hip.so", "muse_glimmer_batching_worker"}:
+        raise ValueError("Incomplete DoSA backend")
+    for folder, payload in (("_native", base), ("_native_dosa", base | pair)):
+        native = package / folder
+        if native.is_symlink():
+            raise ValueError("Refusing to install into a symlinked native directory")
+        native.mkdir(parents=True, exist_ok=True)
+        extras = {file.name for file in native.iterdir()} - payload.keys()
+        if extras:
+            raise ValueError(f"Unexpected files in {native}: {sorted(extras)}. Use a clean checkout.")
+        for name, data in payload.items():
+            dest = native / name
+            if Path(name).name != name or dest.is_symlink():
+                raise ValueError(f"Invalid native payload path: {dest}")
+            dest.write_bytes(data)
+            dest.chmod(0o755 if name == "muse_glimmer_batching_worker" else 0o644)
 
 
 class BuildPy(build_py):

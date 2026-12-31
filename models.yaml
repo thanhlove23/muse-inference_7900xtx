@@ -5,7 +5,7 @@
 glimmer: glimmer_1_5
 "1.5": glimmer_1_5
 
-# r10(nvfp4) uses one pinned Seven r10 model, with optional CPU vision.
+# r14(nvfp4) uses one pinned Seven r14 model, with optional CPU vision.
 glimmer_1_5:
   serving:
     tokenizer: tokenizers/glimmer_1_5

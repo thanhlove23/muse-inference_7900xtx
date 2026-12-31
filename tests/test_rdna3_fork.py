@@ -29,7 +29,7 @@ def test_worker_options(tmp_path, monkeypatch, sessions, forced, capacity):
     model = tmp_path / "model.ptn"
     model.touch()
     (tmp_path / "dflash2.ptn").touch()
-    monkeypatch.setattr(glimmer, "native_dir", lambda: tmp_path)
+    monkeypatch.setattr(glimmer, "native_dir", lambda mode="dense": tmp_path)
     (tmp_path / settings.worker).touch(mode=0o755)
     options = glimmer.server_options(model, settings)
     cmd = serving._worker_command(serving._parse_args(options))

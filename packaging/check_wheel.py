@@ -19,9 +19,14 @@ import zipfile
 from email.parser import Parser
 from pathlib import Path
 
-R10_SUFFIX = ".r10.nvfp4"
-SEVEN_SUFFIXES = (".r7.nvfp4", ".r8.nvfp4", ".r9.nvfp4", R10_SUFFIX)
-R10_FLAGS = {
+R14_SUFFIX = ".r14.nvfp4"
+SEVEN_SUFFIXES = (".r7.nvfp4", ".r8.nvfp4", ".r9.nvfp4", R14_SUFFIX)
+R14_FLAGS = {
+    "MUSE_EXCERPT": "1",
+    "MUSE_KEEP_DECODE": "0",
+    "MUSE_ATTENTION_MODE": "dense",
+    "MUSE_KV_DIRECT": "1",
+    "MUSE_KV_DIRECT_DRAFT_TILES": "0",
     "MUSE_DFLASH_FUSE": "1",
     "MUSE_DOSA_QKPV_HISTORY": "1",
     "MUSE_DOSA_QKPV_OPT": "1",
@@ -44,11 +49,12 @@ R10_FLAGS = {
     "MUSE_NGRAM_MAX_DRAFT": "15",
     "MUSE_NGRAM_MIN_MATCH": "6",
     "MUSE_NV4_STAGGER_GU": "1",
-    "MUSE_R7_FOLDED_GQA": "1",
+    "MUSE_R7_FOLDED_GQA": "0",
+    "MUSE_DOSA_SPARSE": "0",
     "MUSE_RC7_TAIL": "1",
-    "MUSE_REPEAT_BREAKER": "1",
+    "MUSE_REPEAT_BREAKER": "0",
     "MUSE_SPIN_SYNC": "1",
-    "MUSE_SWA_KV_PATCH": "1",
+    "MUSE_SWA_KV_PATCH": "0",
     "MUSE_SWA_PATCH_RATIO": "0.10",
     "MUSE_V4_GPACK": "1",
 }
@@ -225,24 +231,42 @@ def check_wheel(wheel: Path) -> None:
             profile = "seven/environment.json"
             if archive.read(f"{package}/{profile}") != (ROOT / "python/src/muse_inference" / profile).read_bytes():
                 raise ValueError("The packaged Seven profile differs from the release profile")
-            if local.endswith(R10_SUFFIX):
+            if local.endswith(R14_SUFFIX):
+                alternate = f"{package}/_native_dosa/"
+                names = [n[len(alternate):] for n in archive.namelist() if n.startswith(alternate)]
+                if sorted(names) != sorted(files):
+                    raise ValueError("Inconsistent files in the two native directories")
+                changed = {
+                    "libggml-hip.so": "77e5ef109676628c5479143e07edf9b11fc5b1449033b6610972db4f14c50886",
+                    "muse_glimmer_batching_worker": "3ddf18d2dfc7a39cdaddda384d83ad62d29b167b9bc01cb8029ff17b15ac1254",
+                }
+                for name in names:
+                    data = archive.read(alternate + name)
+                    if name in changed:
+                        if hashlib.sha256(data).hexdigest() != changed[name]:
+                            raise ValueError(f"Seven r14 DoSA SHA-256 mismatch for {name}")
+                    elif data != archive.read(prefix + name):
+                        raise ValueError(f"Different shared library or notice in DoSA: {name}")
+                if not (archive.getinfo(alternate + "muse_glimmer_batching_worker").external_attr >> 16) & 0o111:
+                    raise ValueError("Packaged DoSA worker is not executable")
                 hashes = {
-                    "libggml-hip.so": "c60ff86141d1f3c646a3ce02f64dce7852856d79414101f5810a08663e75de5b",
-                    "muse_glimmer_batching_worker": "10bdd6b6d02d362a7e53a785029e1a3737b418b32c8ce456ed173ddd7b746bd0",
+                    "libmuse_excerpt.so": "f816a76187285c92419b117120e1d82c5f07e6e983fdf65b7dad93c7dfb0d2da",
+                    "libggml-hip.so": "5d861708b80e163deb49e84864c944840e4e322a74e96553b2d353944ca2eb91",
+                    "muse_glimmer_batching_worker": "be48d4c224c8263e847aa2d6790b94fa29a5a4004e6ba267acc38ebba316e576",
                 }
                 for name, expected in hashes.items():
                     if hashlib.sha256(archive.read(prefix + name)).hexdigest() != expected:
-                        raise ValueError(f"Seven r10 SHA-256 mismatch for {name}")
+                        raise ValueError(f"Seven r14 SHA-256 mismatch for {name}")
                 env = json.loads(archive.read(f"{package}/{profile}"))
-                for flag, value in R10_FLAGS.items():
+                for flag, value in R14_FLAGS.items():
                     if env.get(flag) != value:
-                        raise ValueError(f"Seven r10 requires {flag}={value}")
-                namespace = hashlib.sha256(f"r10(nvfp4):{hashes['libggml-hip.so']}".encode()).hexdigest()
+                        raise ValueError(f"Seven r14 requires {flag}={value}")
+                namespace = hashlib.sha256(f"r14(nvfp4):{hashes['libggml-hip.so']}".encode()).hexdigest()
                 if env.get("MUSE_NV4_PREFIX_NAMESPACE") != namespace or any(
                     key.startswith(("MUSE_L4_", "MUSE_EAGLE_REJECT_")) or key == "MUSE_PREFIX_SPILL_DIR"
                     or str(value).startswith("/") for key, value in env.items()
                 ):
-                    raise ValueError("Invalid Seven r10 cache profile")
+                    raise ValueError("Invalid Seven r14 cache profile")
             for asset in ("_native/libmuse_nv4_connected.so", "seven/target.ptg", "seven/environment.json"):
                 if not archive.getinfo(f"{package}/{asset}").file_size:
                     raise ValueError(f"Missing Seven payload: {asset}")
@@ -260,20 +284,22 @@ def check_wheel(wheel: Path) -> None:
         if linux:
             linux_build = runpy.run_path(str(ROOT / "packaging/linux.py"))
             system = linux_runtime(provenance, local, linux_build)
-            native = Path(directory) / "native"
-            native.mkdir()
-            for name in archive.namelist():
-                if name.startswith(f"{package}/_native/") and not name.endswith("/"):
-                    filename = name.rsplit("/", 1)[1]
-                    (native / filename).write_bytes(archive.read(name))
-            check_unbundled(native, system)
-            for binary in (native / "muse_glimmer_batching_worker", *native.glob("*.so*")):
-                allowed = file_runtime(binary, provenance, system, linux_build)
-                linux_build["check_elf"](binary, bundled=True, system=allowed)
-            check_modules(native, provenance)
-            notices = (native / "THIRD_PARTY_NOTICES").read_text()
-            check_notices(notices, provenance)
-            check_cuda_ffmpeg(native / "muse_glimmer_batching_worker", provenance, notices, linux_build)
+            folders = ("_native", "_native_dosa") if local and local.endswith(R14_SUFFIX) else ("_native",)
+            for folder in folders:
+                native = Path(directory) / folder
+                native.mkdir()
+                for name in archive.namelist():
+                    if name.startswith(f"{package}/{folder}/") and not name.endswith("/"):
+                        filename = name.rsplit("/", 1)[1]
+                        (native / filename).write_bytes(archive.read(name))
+                check_unbundled(native, system)
+                for binary in (native / "muse_glimmer_batching_worker", *native.glob("*.so*")):
+                    allowed = file_runtime(binary, provenance, system, linux_build)
+                    linux_build["check_elf"](binary, bundled=True, system=allowed)
+                check_modules(native, provenance)
+                notices = (native / "THIRD_PARTY_NOTICES").read_text()
+                check_notices(notices, provenance)
+                check_cuda_ffmpeg(native / "muse_glimmer_batching_worker", provenance, notices, linux_build)
         else:
             architecture = subprocess.check_output(
                 ["lipo", "-archs", str(worker)], text=True

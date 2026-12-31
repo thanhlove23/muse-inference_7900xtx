@@ -448,7 +448,7 @@ def test_the_installed_rocm_worker_reports_a_cpu_without_rocm(tmp_path, monkeypa
     # A worker linked to an absent ROCm runtime fails to load: the loader exits 127.
     worker.write_text("#!/bin/sh\n" + (f"echo '{report}'\n" if report else "exit 127\n"))
     worker.chmod(0o755)
-    monkeypatch.setattr(installed, "native_dir", lambda: tmp_path)
+    monkeypatch.setattr(installed, "native_dir", lambda mode="dense": tmp_path)
     monkeypatch.setenv("LD_LIBRARY_PATH", "/opt/rocm/lib")
     for backend in ("cuda", "rocm"):
         monkeypatch.setattr(resources, "installed_backend", lambda: backend)

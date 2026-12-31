@@ -139,7 +139,8 @@ def test_localhost_reserves_both_loopbacks_and_releases_them_on_failure(tmp_path
     with reservation:
         port = reservation.getsockname()[1]
 
-    def inspect_listeners():
+    def inspect_listeners(mode):
+        assert mode == "dense"
         for host in ("127.0.0.1", "::1"):
             with socket.create_connection((host, port), timeout=1):
                 pass
@@ -178,7 +179,7 @@ def test_startup_failure_releases_reserved_port(ipv4_loopback, tmp_path, monkeyp
 
     with socket.create_server(("127.0.0.1", 0)) as listener:
         port = listener.getsockname()[1]
-    monkeypatch.setattr(runtime, "native_dir", lambda: tmp_path / "missing-runtime")
+    monkeypatch.setattr(runtime, "native_dir", lambda mode="dense": tmp_path / "missing-runtime")
     with pytest.raises(ValueError, match="Native runtime missing"):
         runtime.serve(tmp_path / "model.pte", load_settings({"port": port}))
     with socket.create_server(("127.0.0.1", port)):
@@ -420,7 +421,7 @@ def test_invalid_configuration_is_rejected(tmp_path, setting):
 
 
 @pytest.mark.parametrize(("backend", "hint"), [
-    ("rocm", "Only Seven r10 NVFP4 is supported. Run muse-inference pull glimmer."),
+    ("rocm", "Only Seven r14 NVFP4 is supported. Run muse-inference pull glimmer."),
     (None, "Run muse-inference pull glimmer or pass --model /path/to/model.pte."),
 ])
 def test_serve_without_a_model_names_what_this_build_serves(monkeypatch, capsys, backend, hint):
@@ -550,7 +551,7 @@ def serve_with_startup_error(tmp_path, monkeypatch):
     modules["_vendor.llm_server.worker_client"].WorkerError = WorkerError
     settings = load_settings({})
     (tmp_path / settings.worker).touch()
-    monkeypatch.setattr(runtime, "native_dir", lambda: tmp_path)
+    monkeypatch.setattr(runtime, "native_dir", lambda mode="dense": tmp_path)
 
     def serve(error):
         @asynccontextmanager

@@ -65,7 +65,7 @@ def test_each_app_starts_its_worker_with_its_own_helion_setting(tmp_path, monkey
     from fastapi.testclient import TestClient
 
     monkeypatch.setattr(platform, "system", lambda: "Darwin")
-    monkeypatch.setattr(glimmer, "native_dir", lambda: tmp_path)
+    monkeypatch.setattr(glimmer, "native_dir", lambda mode="dense": tmp_path)
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     monkeypatch.setenv(glimmer.HELION_CACHE_KERNELS_ENV, "1")
     monkeypatch.setenv(glimmer.HELION_LINEAR_KERNELS_ENV, "0")

@@ -16,6 +16,7 @@ target/
 *.ptd
 *.gguf
 python/src/muse_inference/_native/
+python/src/muse_inference/_native_dosa/
 
 .testvenv/
 .tmp/

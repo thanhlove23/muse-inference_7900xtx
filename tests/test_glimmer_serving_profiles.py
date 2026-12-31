@@ -54,7 +54,7 @@ for line in sys.stdin:
 """
         )
         worker.chmod(0o700)
-        patch.setattr(glimmer, "native_dir", lambda: root)
+        patch.setattr(glimmer, "native_dir", lambda mode="dense": root)
         patch.setenv("HF_HUB_OFFLINE", "1")
         model = root / "unused.pte"
         model.touch()
