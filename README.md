@@ -4,7 +4,7 @@
 
 **This community fork is optimized for a single AMD Radeon RX 7900 XTX with 24 GB of VRAM.** On first download, it repacks [Meta’s official NVFP4 weights](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-ExecuTorch) for RDNA 3. It runs locally without CUDA or an NVIDIA GPU.
 
-[**r14(nvfp4)**](https://github.com/thanhlove23/muse-inference_7900xtx/releases/tag/r14-nvfp4) · Linux x86-64 · ROCm 10.x · 256K max · OpenAI 호환 API / OpenAI-compatible API
+[**r14.1(nvfp4)**](https://github.com/thanhlove23/muse-inference_7900xtx/releases/tag/r14.1-nvfp4) · Linux x86-64 · ROCm 10.x · 256K max · OpenAI 호환 API / OpenAI-compatible API
 
 | 실행 명령 / Command | 설명 / Description |
 |---|---|
@@ -15,9 +15,16 @@
 
 **Try DoSA for long-document summaries and analysis.** Across two requests on a 240K-token shipping log, DoSA decoded at **80.63 tok/s**, up **61.8%** from 49.82 tok/s with Dense.
 
-긴 문서를 보내고 궁금한 내용을 물어보세요. 두 모드 모두 관련 구절을 찾으면 [자동으로 발췌](docs/seven-r4.md#자동-발췌)해 모델에 다시 보여 줍니다.
+**[자동 발췌](docs/seven-r4.md#자동-발췌)**는 두 모드에서 기본으로 켜집니다. 긴 배송표를 한 번 보내고 “서울 배송일은?”에 이어 “부산 배송일은?”이라고 물어보세요. 서버가 표에서 부산 행을 찾아 모델에 다시 보여 줍니다.
 
-Send a long document and ask your question as usual. Both modes automatically include any matching passages with your question.
+**Automatic excerpts** are on in both modes. Send a long shipping schedule once. Ask “When is the Seoul delivery?” and then “When is the Busan delivery?” The server finds the Busan row and shows it to the model again.
+
+**재부팅 후에도** 저장한 채팅을 열고 질문만 입력하면 됩니다. 단, 채팅 앱이 이전 문서의 원문을 서버에 함께 보내야 합니다. 요약이나 파일 이름만 보내면 원문을 찾을 수 없습니다.
+
+**After a restart**, reopen the saved chat and ask your next question. Your app must send the original document with the conversation. A summary or filename alone cannot supply the original lines.
+
+API · 질문 앞의 내용이 32,768토큰을 넘을 때 작동합니다. `messages`에 원문을 남겨 두세요.<br>
+API · Excerpts require more than 32,768 tokens before the question. Keep the original document in `messages`.
 
 ## 1. 설치 및 업그레이드 / Install or upgrade
 
@@ -34,13 +41,13 @@ python3 -m venv .venv
 source .venv/bin/activate
 ```
 
-아래 명령으로 체크섬을 확인하고 패키지를 설치한 뒤 모델을 받습니다. 파일명의 `0.1.0rc13`은 기본 패키지 버전입니다. `muse-inference --version`에 `r14(nvfp4)`가 표시되는지 확인하세요.
+아래 명령으로 체크섬을 확인하고 패키지를 설치한 뒤 모델을 받습니다. 파일명의 `0.1.0rc13`은 기본 패키지 버전입니다. `muse-inference --version`에 `r14.1(nvfp4)`가 표시되는지 확인하세요.
 
-Run the commands below to verify the checksum, install the package and download the model. The filename uses the base version `0.1.0rc13`. Check that `muse-inference --version` shows `r14(nvfp4)`.
+Run the commands below to verify the checksum, install the package and download the model. The filename uses the base version `0.1.0rc13`. Check that `muse-inference --version` shows `r14.1(nvfp4)`.
 
 ```bash
-base=https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r14-nvfp4
-wheel=muse_inference-0.1.0rc13+rocm10.0.rdna3.r14.nvfp4-py3-none-linux_x86_64.whl
+base=https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r14.1-nvfp4
+wheel=muse_inference-0.1.0rc13+rocm10.0.rdna3.r14.1.nvfp4-py3-none-linux_x86_64.whl
 asset=${wheel/+/.}
 curl -fL "$base/$asset" -o "$asset" &&
 curl -fL "$base/$asset.sha256" -o "$asset.sha256" &&
@@ -72,6 +79,10 @@ For repeated questions about long documents, try **DoSA**. Both modes share the 
 ```bash
 muse-inference serve --mode dosa
 ```
+
+**R14.1부터 두 모드 모두 모델에 영어로 간결하게 추론하고 질문한 언어로 답하도록 요청합니다.** 이 지시를 끄려면 실행 명령 앞에 `MUSE_EN_THINK_PROMPT=0`을 붙이세요. 예를 들어 `MUSE_EN_THINK_PROMPT=0 muse-inference serve --mode dosa`로 실행할 수 있습니다.
+
+**Starting with R14.1, both modes ask the model to reason briefly in English and answer in the language of the question.** To disable this instruction, prefix either command with `MUSE_EN_THINK_PROMPT=0`, for example `MUSE_EN_THINK_PROMPT=0 muse-inference serve --mode dosa`.
 
 서버는 여유 VRAM에 맞춰 입력과 출력을 합친 컨텍스트를 256토큰 단위로 자동 설정합니다. 최대 262,144토큰이며 모델 로드 직후 1,500MiB 이상 남아야 합니다. 부족하면 다른 GPU 앱을 닫고 다시 시작하세요.
 
@@ -118,6 +129,10 @@ Use these settings in your chat client.
 [후속 질문 조건과 주의점 / Follow-up rules and limitations (Korean)](docs/seven-r4.md)
 
 ## 5. RX 7900 XTX 24GB 실측 / Benchmarks on one RX 7900 XTX
+
+아래 R14 수치는 최초 배포본에서 측정했습니다. 장문 시험에서는 R14.1의 기본 영어 추론 지시를 요청에 직접 넣었습니다. 공식 패키지와 비교한 표준 43건에는 이 지시를 넣지 않았습니다. 아래 향상률은 각 표의 실행 모드나 엔진을 비교한 값입니다.
+
+The R14 figures below come from the original release. Long-context requests explicitly included the English reasoning instruction now enabled by default in R14.1. The 43 standard requests used for the official package comparison omitted it. The speedups compare the modes or engines named in each table.
 
 ### 240K에서 DoSA를 쓰는 이유 / Why use DoSA at 240K?
 
@@ -328,9 +343,9 @@ R14 and Pyroclast allocated 262,144 tokens on the same GPU and processed documen
 
 ## 한국어 EAGLE-3 v6 초안 모델 / Korean EAGLE-3 v6 draft model
 
-한국어 산문에는 직접 학습한 **EAGLE-3 v6**, 영문·코드·기술 문서에는 **DFlash-2**를 자동 선택합니다. 초안 모델이 다음 토큰을 제안하면 본체가 검증합니다. `muse-inference pull glimmer`가 전환에 필요한 파일도 함께 받습니다.
+추론과 도구 호출에는 **DFlash-2**를 씁니다. 한국어 답변을 작성할 때는 마지막 사용자 메시지의 한글 비율에 따라 **EAGLE-3 v6**를 선택할 수 있습니다. 답변에 영문이나 기호가 많아지면 DFlash-2로 돌아갈 수 있습니다. 초안 모델이 제안한 토큰은 본체가 검증하며 `muse-inference pull glimmer`가 두 초안 모델을 함께 받습니다.
 
-The server automatically selects our **EAGLE-3 v6** draft for Korean prose and **DFlash-2** for English, code and technical documents. The draft proposes tokens and the main model verifies them. `muse-inference pull glimmer` fetches the files for both.
+The server uses **DFlash-2** for reasoning and tool calls. It can switch to **EAGLE-3 v6** for Korean answers based on the proportion of Hangul in the last user message. It can switch back to DFlash-2 as English text or symbols become more frequent. The main model verifies draft tokens. `muse-inference pull glimmer` fetches both drafts.
 
 RX 7900 XTX 한 장에서 v1부터 v6까지 데이터 준비, 학습, 평가, 변환에 약 25시간을 썼습니다. 본 학습 자료는 1,752만 토큰, 중복을 뺀 학습 대상은 약 1,192만 위치입니다. 반복과 단기 A/B 실험을 합쳐 5,591만 위치를 처리했고 학습과 중간 검증에는 약 10시간 58분이 걸렸습니다.
 

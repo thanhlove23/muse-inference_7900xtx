@@ -1,4 +1,4 @@
-# r14(nvfp4) · Seven 배포 구성
+# r14.1(nvfp4) · Seven 배포 구성
 
 ## 설치 및 업그레이드 · Install or upgrade
 
@@ -11,8 +11,8 @@ Activate your virtual environment first. The same commands upgrade r8 or r9 and 
 Restart the server to load the new engine.
 
 ```bash
-base=https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r14-nvfp4
-wheel=muse_inference-0.1.0rc13+rocm10.0.rdna3.r14.nvfp4-py3-none-linux_x86_64.whl
+base=https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r14.1-nvfp4
+wheel=muse_inference-0.1.0rc13+rocm10.0.rdna3.r14.1.nvfp4-py3-none-linux_x86_64.whl
 asset=${wheel/+/.}
 curl -fL "$base/$asset" -o "$asset" &&
 curl -fL "$base/$asset.sha256" -o "$asset.sha256" &&
@@ -30,7 +30,7 @@ muse-inference pull glimmer
 기본 배포 대상은 Linux x86-64, ROCm 10.x, gfx1100입니다. Python 패키지에는 사전 빌드한
 네이티브 워커, HIP 커널, CPU 백엔드, 토크나이저, 그래프와 변환용 오프셋이 들어 있습니다.
 모델 가중치는 포함하지 않습니다. PyPI의 다른 배포판과 구분하려면 설치 후
-`muse-inference --version`에서 `r14(nvfp4)`를 확인하세요. pip 패키지 버전은 `0.1.0rc13+rocm10.0.rdna3.r14.nvfp4`입니다.
+`muse-inference --version`에서 `r14.1(nvfp4)`를 확인하세요. pip 패키지 버전은 `0.1.0rc13+rocm10.0.rdna3.r14.1.nvfp4`입니다.
 
 설치한 두 모드의 네이티브 파일을 확인할 때는 아래 SHA-256을 사용하세요.
 
@@ -57,7 +57,7 @@ r14는 R4의 모델 그래프와 변환 형식을 유지하므로 기존 `native
 공식 저장소의 `native-int4/` 경로에서는 초안과 비전 보조 파일만 받습니다. 본체는 NVFP4 전용입니다.
 `pull glimmer`가 다운로드와 변환을 자동으로 처리하며 `serve`에서는 변환을 반복하지 않습니다.
 
-두 모델 변형 모두 [r14 GitHub Release](https://github.com/thanhlove23/muse-inference_7900xtx/releases/tag/r14-nvfp4)에서
+두 모델 변형 모두 [r14.1 GitHub Release](https://github.com/thanhlove23/muse-inference_7900xtx/releases/tag/r14.1-nvfp4)에서
 `eagle3_v6_direct64k.bin`과 `language.bin`을 추가로 받습니다. 미러를 사용할 때는 `MUSE_R14_RELEASE_BASE_URL`에 두 파일이 있는 디렉터리의 URL을 지정하세요.
 `--no-vision`은 비전 파일만 제외합니다. 두 보조 파일이 모델 옆에 있으면 `serve`가 EAGLE-3 v6와 W4a 한국어 하이브리드 경로를 활성화합니다.
 둘 중 하나라도 없으면 DFlash-2를 사용합니다.
@@ -93,11 +93,43 @@ Meta 입력 약 21.66 GB와 변환 결과 약 21.29 GB 외에 두 보조 파일�
 두 모드 모두 NVFP4 직접 연산과 자동 발췌를 사용합니다. 모드별 워커와 HIP 라이브러리를 함께 선택하고 KV 식별자를 분리합니다.
 Dense로 돌아오려면 서버를 종료한 뒤 옵션 없이 `muse-inference serve`를 실행하세요.
 
+### 영어 추론과 초안 모델
+
+R14.1의 Dense와 DoSA는 채팅 입력을 만들 때 모델에 영어로 간결하게 추론하고 사용자 언어로 답하도록 지시합니다.
+첫 시스템 또는 개발자 메시지에 같은 지시가 있으면 중복 추가하지 않습니다. 이 지시로 실제 추론 언어나 속도가 보장되지는 않습니다.
+기존 프롬프트를 그대로 쓰려면 `MUSE_EN_THINK_PROMPT=0 muse-inference serve`로 시작하세요.
+DoSA에서도 `MUSE_EN_THINK_PROMPT=0 muse-inference serve --mode dosa`로 끌 수 있습니다. `reasoning_effort` 설정은 그대로 적용됩니다.
+
+한국어 초안 모델은 마지막 사용자 메시지에서 분류 대상 토큰 중 한글 토큰이 15% 이상일 때 최종 답변에 사용할 수 있습니다.
+시스템에 넣은 영어 지시는 이 비율에 포함되지 않습니다. 영어 문서와 짧은 한국어 질문을 한 메시지로 보내면 문서도 집계됩니다.
+이미지 요청은 한국어 초안 모델을 사용하지 않습니다.
+
 ### 자동 발췌
 
-본문 바로 아래에 질문을 쓰거나 같은 대화의 다음 메시지에서 물어보세요. 별도 명령은 필요 없습니다.
-CPU에서 PHOTON 방식의 어휘 검색으로 본문을 살펴보고 질문과 겹치는 원문 행을 최대 3개, 행당 48토큰까지
-묶어 질문 앞에 붙입니다. 원문과 대화 내역은 수정하지 않습니다. 검색 결과는 근거를 찾는 데 도움이 되지만 정확성을 보장하지 않습니다.
+**긴 문서를 한 번 보내고 여러 번 물어볼 수 있습니다.** Dense와 DoSA 모두 자동으로 발췌합니다.
+예를 들어 긴 배송표를 보내고 “서울 배송일은?”이라고 물은 뒤 “부산 배송일은?”이라고 입력하면, 서버가 표에서 `부산 배송일 3월 6일`을 찾아 새 질문 바로 앞에 붙입니다.
+
+| 채팅 앱이 서버에 보낸 내용 | 발췌 동작 |
+|---|---|
+| 이전 배송표가 포함된 대화와 새 질문 | 배송표에서 관련 행을 찾습니다. |
+| 재부팅 후 저장된 채팅에서 원문을 복원해 보낸 경우 | 빈 캐시에서 다시 찾아 발췌합니다. |
+| 재부팅 후 파일 이름이나 요약만 보낸 경우 | 원래 배송표에서 발췌할 수 없습니다. |
+| 배송표가 빠지고 새 질문만 남은 대화 | 캐시가 남아 있어도 발췌를 건너뜁니다. |
+
+앱이 이전 대화를 함께 보내면 사용자는 질문만 입력하면 됩니다. API로 직접 요청할 때는 `messages`에 원문을 남겨 두세요.
+본문과 질문을 한 메시지로 보낼 때는 줄을 바꿔 질문하세요. 짧은 후속 질문에는 긴 사용자 메시지 중 가장 최근 것 하나를 검색합니다.
+시스템 지시와 모델 답변은 발췌하지 않습니다.
+
+CPU가 PHOTON 방식으로 질문과 단어가 겹치는 원문을 최대 3줄, 줄당 48토큰까지 찾아 이번 질문 바로 앞에 붙입니다.
+질문 앞의 텍스트가 직전 색인과 완전히 같으면 CPU에 저장해 둔 토큰 ID를 검색하고 글자 위치를 이용해 원문에서 줄을 복사합니다.
+그 사이 답변이 추가되는 등 앞부분이 바뀌면 새로 색인을 만듭니다.
+GPU의 KV 캐시는 모델의 계산을 재사용하는 데 쓰입니다. 요청에서 빠진 원문은 KV나 이전 색인에서 찾을 수 없습니다.
+원문과 클라이언트의 대화 내역은 그대로 유지됩니다. 발췌가 정답을 보장하지는 않습니다.
+
+Both modes search the text in the current request on the CPU. For a short follow-up, include the most recent long user message in `messages`.
+After a restart the server can rebuild the index from the original text. A session ID, summary or filename alone cannot restore the original rows.
+An exact prefix match lets the CPU reuse token IDs and character offsets. Neither this index nor the GPU KV cache can recover a document omitted from the request.
+
 검색할 접두부가 32,768토큰 이하이거나 짧은 질문과 일치하는 행이 없으면 발췌를 추가하지 않습니다.
 질문부터 채팅 템플릿 끝까지 256토큰 안에 들어야 하고, 발췌를 붙인 뒤에도 같은 제한을 만족해야 합니다.
 도구, 이미지, 구조화 응답, 토큰 단위 세션 재생, 긴 질문, 컨텍스트가 부족한 경우에도 원래 입력을 유지합니다.

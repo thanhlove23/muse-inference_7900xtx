@@ -19,8 +19,8 @@ import zipfile
 from email.parser import Parser
 from pathlib import Path
 
-R14_SUFFIX = ".r14.nvfp4"
-SEVEN_SUFFIXES = (".r7.nvfp4", ".r8.nvfp4", ".r9.nvfp4", R14_SUFFIX)
+R14_SUFFIXES = (".r14.nvfp4", ".r14.1.nvfp4")
+SEVEN_SUFFIXES = (".r7.nvfp4", ".r8.nvfp4", ".r9.nvfp4", *R14_SUFFIXES)
 R14_FLAGS = {
     "MUSE_EXCERPT": "1",
     "MUSE_KEEP_DECODE": "0",
@@ -231,7 +231,7 @@ def check_wheel(wheel: Path) -> None:
             profile = "seven/environment.json"
             if archive.read(f"{package}/{profile}") != (ROOT / "python/src/muse_inference" / profile).read_bytes():
                 raise ValueError("The packaged Seven profile differs from the release profile")
-            if local.endswith(R14_SUFFIX):
+            if local.endswith(R14_SUFFIXES):
                 alternate = f"{package}/_native_dosa/"
                 names = [n[len(alternate):] for n in archive.namelist() if n.startswith(alternate)]
                 if sorted(names) != sorted(files):
@@ -284,7 +284,7 @@ def check_wheel(wheel: Path) -> None:
         if linux:
             linux_build = runpy.run_path(str(ROOT / "packaging/linux.py"))
             system = linux_runtime(provenance, local, linux_build)
-            folders = ("_native", "_native_dosa") if local and local.endswith(R14_SUFFIX) else ("_native",)
+            folders = ("_native", "_native_dosa") if local and local.endswith(R14_SUFFIXES) else ("_native",)
             for folder in folders:
                 native = Path(directory) / folder
                 native.mkdir()

@@ -152,7 +152,7 @@ def test_r14_public_cli(tmp_path):
             text=True, capture_output=True, timeout=20,
         )
 
-    assert cli("--version").stdout.strip() == "r14(nvfp4)"
+    assert cli("--version").stdout.strip() == "r14.1(nvfp4)"
     assert "Seven r14" in cli("serve", "--help").stdout
     assert "--variant" not in cli("pull", "--help").stdout
     listing = cli("pull", "--list")

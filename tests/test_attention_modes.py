@@ -97,6 +97,17 @@ def test_separate_user_turns_only():
     assert source_for([prev, SimpleNamespace(role="tool", content="x"), user("Find item=1")]) is None
 
 
+def test_follow_up_uses_latest_long_user_message_in_this_request():
+    old = user("record=old count=1.\n" * 4000)
+    recent = user("record=new count=2.\n" * 4000)
+    reply = SimpleNamespace(role="assistant", content="record=new count=99.\n" * 4000, tool_calls=None)
+    question = user("Find record=new")
+    turns = [old, reply, recent, reply, user("Thanks"), reply, question]
+    assert source_for(turns) == Source(recent.content.rstrip(), question.content)
+    assert source_for(turns[-3:]) is None
+    assert source_for([question]) is None
+
+
 def test_line_order_and_exclusions():
     rows = ["id=112 qty=6", "id=12 qty=4", "id=13 qty=8", "id=17 qty=5", "id=14 qty=2"]
     assert choose_lines(rows, "id=12, id=13", len) == rows[1:3]

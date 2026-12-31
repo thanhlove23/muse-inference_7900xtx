@@ -303,7 +303,7 @@ SEVEN_INPUTS = {
     "vision/vision.ptn": ("native-int4/vision/vision.ptn", "552f32ff3c4a9747b8649daa8f8cd044bc26463c5910c9f381ffb010ceb4c799"),
 }
 SEVEN_RELEASE_ASSETS = {EAGLE3_PACK, EAGLE3_LANG}
-R14_RELEASE_BASE_URL = "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r14-nvfp4"
+R14_RELEASE_BASE_URL = "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r14.1-nvfp4"
 
 
 def _download_seven_asset(name: str, result: Path) -> None:

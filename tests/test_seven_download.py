@@ -131,7 +131,7 @@ def test_seven_default_install_and_serve(hub, rocm_glimmer, monkeypatch, capsys,
     hub.fetch.reset_mock()
     assert main(["pull", "glimmer", "--no-vision"]) == 0
     assert hub.fetch.call_count == 2 and download.default_model().vision is None
-    base = "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r14-nvfp4"
+    base = "https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r14.1-nvfp4"
     assert requests == [f"{base}/{name}" for name in assets]
     assert main(["pull", "--list"]) == 0
     assert "native-nvfp4-text [downloaded] [selected]" in capsys.readouterr().out

@@ -65,7 +65,7 @@ def release(tmp_path, monkeypatch):
 def test_patch_release_tag(release, monkeypatch):
     module, _, _ = release
     monkeypatch.setattr(module, "ROOT", ROOT)
-    monkeypatch.setenv("GITHUB_REF", "refs/tags/r14-nvfp4")
+    monkeypatch.setenv("GITHUB_REF", "refs/tags/r14.1-nvfp4")
     manifest = module.context()
     assert manifest["version"] == "0.1.0rc13"
     module.require_tag(manifest)
@@ -643,7 +643,7 @@ def test_seven_release_row_and_upstream_rocm_workflow():
     import yaml
 
     entry = json.loads((ROOT / ".github/release-platforms.json").read_text())["linux-x86_64-rocm-10_0"]
-    assert entry["local_version"] == "rocm10.0.rdna3.r14.nvfp4" and entry["wheel_tag"] == "py3-none-linux_x86_64"
+    assert entry["local_version"] == "rocm10.0.rdna3.r14.1.nvfp4" and entry["wheel_tag"] == "py3-none-linux_x86_64"
     assert "quickstart" not in entry
     workflow = yaml.load((ROOT / ".github/workflows/rocm_wheel.yml").read_text(), Loader=yaml.BaseLoader)
     steps = workflow["jobs"]["build"]["steps"]

@@ -3,11 +3,38 @@
 
 """Serving adapters for a user-selected HF tokenizer or a Glimmer 1.5 release profile."""
 
+import os
+
 from . import _excerpt
 from ._vendor.glimmer.chat_template import MuseGlimmerChatTemplate
 from ._vendor.glimmer.framing import token_framing
 from ._vendor.glimmer.serve import MuseGlimmerServingChat
 from ._vendor.llm_server.errors import APIError
+from ._vendor.llm_server.protocol import ChatMessage
+
+_ENGLISH_REASONING = "Always think concisely in English before answering in the user's language."
+
+
+def _with_english_reasoning(messages: list[ChatMessage]) -> list[ChatMessage]:
+    """Keep the instruction in the stable prefix without editing the client's transcript."""
+    if not messages or messages[0].role not in ("system", "developer"):
+        return [ChatMessage(role="system", content=_ENGLISH_REASONING), *messages]
+
+    first = messages[0]
+    content = first.content
+    if isinstance(content, list):
+        if any(
+            part.get("type") in ("text", "input_text", "output_text")
+            and _ENGLISH_REASONING in str(part.get("text", ""))
+            for part in content
+        ):
+            return messages
+        content = [*content, {"type": "text", "text": "\n\n" + _ENGLISH_REASONING}]
+    else:
+        if content and _ENGLISH_REASONING in content:
+            return messages
+        content = f"{content}\n\n{_ENGLISH_REASONING}" if content else _ENGLISH_REASONING
+    return [first.model_copy(update={"content": content}), *messages[1:]]
 
 
 class SelectedTemplate(MuseGlimmerChatTemplate):
@@ -15,7 +42,15 @@ class SelectedTemplate(MuseGlimmerChatTemplate):
         # Explicit None selects the tokenizer's Jinja instead of the legacy default.
         kwargs.setdefault("chat_template", None)
         super().__init__(tokenizer_dir, **kwargs)
+        self._english_reasoning = (
+            os.getenv("MUSE_NV4_GLOBAL_KV") == "official-v1" and os.getenv("MUSE_EN_THINK_PROMPT") == "1"
+        )
         _excerpt.attach(self, tokenizer_dir)
+
+    def _prepare_inputs(self, messages, tools):
+        if self._english_reasoning:
+            messages = _with_english_reasoning(messages)
+        return super()._prepare_inputs(messages, tools)
 
 
 class SelectedTemplateChat(MuseGlimmerServingChat):

@@ -790,6 +790,8 @@ def serving_environment(model: Path, mode: str = "dense"):
 
     defaults = json.loads(Path(__file__).with_name("seven").joinpath("environment.json").read_text())
     profile = attention_profile(mode, defaults)
+    if os.environ.get("MUSE_EN_THINK_PROMPT") == "0":
+        profile["MUSE_EN_THINK_PROMPT"] = "0"
     profile["MUSE_W3_VD_HIP_PATH"] = str(native_dir(mode) / "libggml-hip.so")
     pack = model.parent / EAGLE3_PACK
     language = model.parent / EAGLE3_LANG
