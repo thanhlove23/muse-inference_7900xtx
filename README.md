@@ -11,6 +11,10 @@
 | `muse-inference serve` | 기본 Dense + 발췌로 긴 컨텍스트에서 정확도를 높였습니다.<br>The default Dense mode uses automatic excerpts to improve long-context accuracy. |
 | `muse-inference serve --mode dosa` | DoSA + 발췌로 긴 컨텍스트에서 정확도를 높이고 디코딩 속도까지 높였습니다.<br>DoSA with automatic excerpts improves long-context accuracy and speeds up decoding. |
 
+**긴 문서를 요약하거나 분석할 때는 DoSA를 써 보세요.** 240K 운송 기록을 다룬 두 요청에서 디코딩 속도가 Dense 49.82 tok/s에서 DoSA **80.63 tok/s(+61.8%)**로 올랐습니다.
+
+**Try DoSA for long-document summaries and analysis.** Across two requests on a 240K-token shipping log, DoSA decoded at **80.63 tok/s**, up **61.8%** from 49.82 tok/s with Dense.
+
 긴 문서를 보내고 궁금한 내용을 물어보세요. 두 모드 모두 관련 구절을 찾으면 [자동으로 발췌](docs/seven-r4.md#자동-발췌)해 모델에 다시 보여 줍니다.
 
 Send a long document and ask your question as usual. Both modes automatically include any matching passages with your question.
@@ -114,6 +118,44 @@ Use these settings in your chat client.
 [후속 질문 조건과 주의점 / Follow-up rules and limitations (Korean)](docs/seven-r4.md)
 
 ## 5. RX 7900 XTX 24GB 실측 / Benchmarks on one RX 7900 XTX
+
+### 240K에서 DoSA를 쓰는 이유 / Why use DoSA at 240K?
+
+240K 운송 기록을 한국어로 요약하고 영어로 분석하는 데 쓴 **디코드 시간은 총 10.28초에서 6.35초로 줄었습니다.** 같은 길이의 원장에서 행을 복사하거나 숫자를 비교할 때는 두 모드 모두 더 빨랐습니다.
+
+For a Korean summary and an English analysis of a 240K-token shipping log, **total decode time fell from 10.28 to 6.35 seconds**. Both modes decoded faster when copying rows or comparing numbers in a ledger of the same length.
+
+| 작업 / Task | Dense (tok/s) | DoSA (tok/s) | 향상률 / Gain |
+|---|---:|---:|---:|
+| 한국어 요약 / Korean summary | 49.37 | 77.75 | +57.5% |
+| 영어 분석 / English analysis | 50.29 | 83.72 | +66.5% |
+| **요약·분석 2건 / Both generation tasks** | **49.82** | **80.63** | **+61.8%** |
+| 원장 행 복사 25건 / Copy ledger rows (25) | 133.84 | 189.80 | +41.8% |
+| 원장 수치 비교 12건 / Compare ledger values (12) | 111.14 | 163.81 | +47.4% |
+| **원장 후속 질문 37건 / All ledger follow-ups (37)** | **127.16** | **182.18** | **+43.3%** |
+
+두 모드에 같은 요청을 보냈습니다. 요약·분석은 언어별 1회씩 256토큰까지 생성해 속도만 측정했고, 105문항 정확도 시험에서 제외했습니다. 처리량은 추론을 포함한 총 생성 토큰 수를 총 디코드 시간으로 나눈 값입니다. 프리필 시간은 제외했습니다.
+
+Both modes received the same prompts. For the summary and analysis, we ran each language once per mode. All four runs reached the 256-token cap. We measured speed only and excluded these tasks from the 105-question accuracy test. Throughput is the total number of generated tokens, including reasoning, divided by total decode time. It excludes prefill.
+
+<details>
+<summary>요약·분석의 초안 수락률과 검증 시간 / Draft acceptance and verification time</summary>
+
+DoSA 모드에서는 R7이 생성 검증에 사용할 토큰을 선별합니다. 요약·분석 두 건에서 초안 수락률은 비슷했고, 검증 한 번에 든 평균 시간은 약 20ms 줄었습니다.
+
+In DoSA mode, R7 selects which tokens to read when verifying a draft. Across the two tasks, draft acceptance was similar and each verification step took about 20 ms less on average.
+
+| 요약·분석 2건 / Both generation tasks | Dense | DoSA |
+|---|---:|---:|
+| 초안 토큰 수락률 / Draft acceptance | 11.34% | 12.01% |
+| 검증당 생성 토큰 / Tokens generated per step | 2.74 | 2.81 |
+| 검증당 디코드 시간 / Decode time per step | 54.95 ms | 34.89 ms |
+
+검증당 시간은 초안 생성 등을 포함한 전체 디코드 시간을 검증 횟수로 나눈 값입니다.
+
+Time per step is total decode time, including draft generation, divided by the number of verification steps.
+
+</details>
 
 ### 8K~240K 프리필 / Prefill from 8K to 240K
 
