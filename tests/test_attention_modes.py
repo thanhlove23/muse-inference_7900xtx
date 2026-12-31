@@ -5,7 +5,14 @@ from types import SimpleNamespace
 import pytest
 from muse_inference import cli, config, glimmer, resources
 from muse_inference._attention import profile
-from muse_inference._excerpt import Source, _lines, choose_lines, request_context, source_for
+from muse_inference._excerpt import (
+    Excerpts,
+    Source,
+    _lines,
+    choose_lines,
+    request_context,
+    source_for,
+)
 from muse_inference._vendor.llm_server.protocol import ChatCompletionRequest
 
 
@@ -150,9 +157,114 @@ def test_plain_strings_with_available_tools_can_use_excerpts():
     {"role": "user", "content": [{"type": "text", "text": 42}]},
     {"role": "user", "content": [{"type": "tool_result", "text": "data"}]},
 ])
-def test_pi_non_text_or_tool_history_keeps_original_input(history):
+def test_pi_media_or_incomplete_tool_history_keeps_original_input(history):
     req, _ = pi_follow_up(history=[history])
     assert request_context(req, 262144) is None
+
+
+def calls(*ids):
+    return {"role": "assistant", "content": None, "tool_calls": [
+        {"id": key, "function": {"name": "read", "arguments": "{}"}} for key in ids
+    ]}
+
+
+def result(key, content="서울 배송일 9월 18일"):
+    return {"role": "tool", "tool_call_id": key, "content": content}
+
+
+@pytest.mark.parametrize("empty", [None, "", []])
+def test_empty_assistant_content_in_a_closed_tool_batch(empty):
+    req, expected = pi_follow_up(history=[
+        {**calls("a"), "content": empty}, result("a"), {"role": "assistant", "content": "Done."},
+    ])
+    source, _ = request_context(req, 262144)
+    assert source.text == expected.text and source.after_tools
+
+
+@pytest.mark.parametrize("with_tools", [True, False])
+def test_restored_chat_searches_pasted_table_after_completed_work(with_tools):
+    history = [
+        {"role": "user", "content": "Read the notes."},
+        calls("a", "b"), result("b"), result("a", [{"type": "text", "text": "note"}]),
+        calls("c"), result("c", "서울 배송일 9월 18일\n" * 4000),
+        {"role": "assistant", "content": "Done."},
+        {"role": "user", "content": "What was the task?"},
+        {"role": "assistant", "content": "Read the notes."},
+    ]
+    req, expected = pi_follow_up(history=history, with_tools=with_tools)
+    before = req.model_dump()
+    source, budget = request_context(req, 262144)
+    assert (source.text, source.question, budget) == (expected.text, expected.question, 196608)
+    assert req.model_dump() == before
+    # A file returned by a tool cannot become the source after the client drops the pasted table.
+    assert request_context(req.model_copy(update={"messages": req.messages[2:]}), 262144) is None
+
+
+@pytest.mark.parametrize("history", [
+    [calls("a"), result("b")],
+    [calls("a", "b"), result("b")],
+    [calls("a"), result("a"), result("a")],
+    [calls("a"), {"role": "user", "content": "Interrupt"}, result("a")],
+    [calls("a"), result("a", [{"type": "image_url", "image_url": {}}])],
+    [calls("a"), result("a"), calls("pending")],
+])
+def test_ambiguous_incomplete_or_media_tool_history_cannot_be_quoted(history):
+    req, _ = pi_follow_up(history=history)
+    assert request_context(req, 262144) is None
+
+
+@pytest.mark.parametrize("invalid", [calls("a", "a"), calls("")])
+def test_protocol_rejects_invalid_call_ids_before_excerpts(invalid):
+    with pytest.raises(ValueError, match="historical tool call"):
+        pi_follow_up(history=[invalid])
+
+
+def character_excerpts():
+    # One token per character makes the exact ranking input easy to check.
+    engine = Excerpts.__new__(Excerpts)
+    engine._index = None
+    engine._encode = lambda text: SimpleNamespace(ids=list(map(ord, text)),
+                                                  offsets=[(i, i + 1) for i in range(len(text))])
+    return engine
+
+
+def test_tool_results_never_enter_ranking_and_an_earlier_table_survives_a_later_paste():
+    code = "export const flag = true;\n" * 1450
+    req, expected = pi_follow_up(history=[
+        calls("a"), result("a"), {"role": "assistant", "content": "Complete"},
+        {"role": "user", "content": code}, {"role": "assistant", "content": "Reviewed"},
+    ])
+    source, budget = request_context(req, 262144)
+    # The file reports a conflicting date for the same city.
+    prompt = expected.text + "\n서울 배송일 9월 18일\n" + code + expected.question
+    engine = character_excerpts()
+    ranked = []
+
+    def rank(ids, n, q, starts, _):
+        document = "".join(map(chr, ids[1:n - q]))
+        ranked.append(document)
+        starts[0] = max(1, len(document) - 20)
+        return 1
+
+    engine._rank = rank
+    rendered = engine.add(prompt, source, budget)
+    assert ranked == [code.rstrip(), expected.text]
+    assert rendered.endswith("[원문 발췌]\n서울 배송일 3월 4일\n발췌 끝\n\n서울 배송일은?")
+    assert rendered.count("서울 배송일 9월 18일") == 1
+    assert engine.add(prompt, source, len(prompt)) == prompt
+
+
+def test_shorter_table_only_qualifies_if_total_prefix_exceeds_threshold():
+    table = "지역\n" * 5000 + "서울 배송일 3월 4일"
+    req, _ = pi_follow_up(history=[calls("a"), result("a")])
+    req.messages[1].content = table
+    source, _ = request_context(req, 262144)
+    engine = character_excerpts()
+    short = table + "\n" + source.question
+    assert engine.add(short, source, 65536) == short
+    long = table + "\n" + "서울 배송일 9월 18일\n" * 2000 + source.question
+    rendered = engine.add(long, source, 65536)
+    assert rendered.endswith("[원문 발췌]\n서울 배송일 3월 4일\n발췌 끝\n\n서울 배송일은?")
 
 
 @pytest.mark.parametrize("options", [

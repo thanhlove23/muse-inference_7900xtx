@@ -6,6 +6,7 @@ import logging
 import os
 import re
 from array import array
+from bisect import bisect_left
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,42 +26,64 @@ active_request = ContextVar("muse_excerpt_request", default=None)
 class Source:
     text: str
     question: str
+    after_tools: bool = False
+    earlier: tuple[str, ...] = ()
 
 
 def _long(text):
     return len(text) > _THRESHOLD // 4 and len(text.encode("utf-8")) >= _THRESHOLD
 
 
-def _plain_turns(messages):
-    """Match the Glimmer renderer's text concatenation without editing the transcript."""
+def _text_only(content):
+    return isinstance(content, str) or (
+        isinstance(content, list) and bool(content) and all(
+            isinstance(part, dict) and part.keys() == {"type", "text"}
+            and part["type"] == "text" and isinstance(part["text"], str)
+            for part in content
+        )
+    )
+
+
+def _user_turns(messages):
+    """Accept closed tool batches in any result order. Only collect text from users."""
+    pending = set()
     turns = []
     for message in messages:
-        if (message.role == "tool" or getattr(message, "tool_calls", None)
-                or getattr(message, "tool_call_id", None) is not None):
-            return None
+        calls = getattr(message, "tool_calls", None)
+        result_id = getattr(message, "tool_call_id", None)
         content = message.content
-        if isinstance(content, list):
-            if not content or not all(
-                isinstance(part, dict) and part.keys() == {"type", "text"}
-                and part["type"] == "text" and isinstance(part["text"], str)
-                for part in content
-            ):
-                return None
-            content = "".join(part["text"] for part in content)
-        if not isinstance(content, str):
+        if not _text_only(content) and not (calls and content in (None, [])):
             return None
-        turns.append((message.role, content))
-    return turns
+        if message.role == "tool":
+            if calls or result_id not in pending:
+                return None
+            pending.remove(result_id)
+        elif result_id is not None:
+            return None
+        elif calls:
+            if message.role != "assistant":
+                return None
+            for call in calls:
+                if not call.id or call.id in pending:
+                    return None
+                pending.add(call.id)
+        elif pending:
+            return None
+        elif message.role == "user":
+            # Glimmer concatenates adjacent text parts without a separator.
+            turns.append(content if isinstance(content, str) else "".join(part["text"] for part in content))
+    return None if pending else turns
 
 
 def source_for(messages):
     """Use only a user-supplied document. Never quote system, assistant or tool output."""
     if not messages or messages[-1].role != "user":
         return None
-    turns = _plain_turns(messages)
+    turns = _user_turns(messages)
     if not turns:
         return None
-    last = turns[-1][1].strip()
+    after_tools = any(m.role == "tool" for m in messages)
+    last = turns[-1].strip()
     if not last or _HEADER in last or _FOOTER in last or "<|" in last:
         return None
     if _long(last):
@@ -74,13 +97,24 @@ def source_for(messages):
                 if gap and sentence.strip() and "=" not in sentence and len(sentence) < 512:
                     text, question = before, sentence + sep + question
             if _long(text):
-                return Source(text.rstrip(), question.strip())
+                return Source(text.rstrip(), question.strip(), after_tools)
     elif len(last) <= 2048:
-        for role, content in reversed(turns[:-1]):
-            if role == "user" and _long(content):
-                if _HEADER in content or "<|" in content:
-                    return None
-                return Source(content.strip(), last)
+        documents = []
+        for content in reversed(turns[:-1]):
+            if not _long(content):
+                continue
+            if _HEADER in content or _FOOTER in content or "<|" in content:
+                if after_tools:
+                    continue
+                return None
+            document = content.strip()
+            if not document:
+                continue
+            documents.append(document)
+            if not after_tools:
+                break
+        if documents:
+            return Source(documents[0], last, after_tools, tuple(documents[1:]))
     return None
 
 
@@ -168,10 +202,6 @@ class Excerpts:
         at = prompt.rfind(question)
         if at < 0 or len(prompt) - at > 4096:
             return prompt
-        start = prompt.rfind(source.text, 0, at)
-        if start < 0:
-            return prompt
-        end = start + len(source.text)
         tail = prompt[at:]
         query = self._encode(tail).ids
         if not 1 <= len(query) <= 256:
@@ -179,22 +209,46 @@ class Excerpts:
         prefix, offsets = self._prefix(prompt[:at])
         if prefix is None:
             return prompt
-        ids = prefix + array("q", query)
-        if len(ids) > min(budget, _LIMIT) - 256:
+        if len(prefix) + len(query) > min(budget, _LIMIT) - 256:
             return prompt
+        # Later code pastes need not displace an earlier table. Prefer the
+        # newest matching document and never merge rows across documents.
+        for document in (source.text, *source.earlier):
+            start = prompt.rfind(document, 0, at)
+            if start < 0:
+                continue
+            candidates = self._candidates(prompt, prefix, offsets, query, start, document, source.after_tools)
+            rows = choose_lines(candidates, question, lambda row: len(self._encode(row).ids))
+            if not rows:
+                continue
+            insert = "\n".join([_HEADER, *rows, _FOOTER]) + "\n\n"
+            if len(self._encode(insert + tail).ids) > 256:
+                return prompt
+            return prompt[:at] + insert + tail
+        return prompt
+
+    def _candidates(self, prompt, prefix, offsets, query, start, document, after_tools):
+        end = start + len(document)
+        # Tool results may be longer than the original document or mention the
+        # same identifiers. Keep them out of the ranking input, not just the output.
+        if after_tools:
+            first = bisect_left(offsets, (start,))
+            stop = bisect_left(offsets, (end,))
+            while stop > first and offsets[stop - 1][1] > end:
+                stop -= 1
+            # Prefix starts with BOS. Offsets are relative to the rendered prompt.
+            prefix = prefix[:1] + prefix[first + 1:stop + 1]
+            offsets = offsets[first:stop]
+        ids = prefix + array("q", query)
+        if after_tools and len(ids) <= _THRESHOLD:
+            # The native ranker requires >32K. The full request met that limit
+            # before the history was removed, so examine the pasted lines directly.
+            return document.splitlines()
         starts = (ctypes.c_int32 * 16)()
         size = self._rank((ctypes.c_int64 * len(ids)).from_buffer(ids), len(ids), len(query), starts, 16)
         if size <= 0 or size > 16:
-            return prompt
-        rows = choose_lines(_lines(prompt, offsets, starts[:size], start, end), question,
-                            lambda row: len(self._encode(row).ids))
-        if not rows:
-            return prompt
-        insert = "\n".join([_HEADER, *rows, _FOOTER]) + "\n\n"
-        if len(self._encode(insert + tail).ids) > 256:
-            return prompt
-        # Do not change the transcript, move the question, or remove original document tokens.
-        return prompt[:at] + insert + tail
+            return ()
+        return _lines(prompt, offsets, starts[:size], start, end)
 
 
 def attach(template, tokenizer_dir):
@@ -204,7 +258,7 @@ def attach(template, tokenizer_dir):
 
 def request_context(req, limit):
     # Pi advertises its tools on every request, even in a plain text chat.
-    # Actual calls and results anywhere in the supplied history are excluded above.
+    # A completed tool exchange is eligible again on the next user question.
     if not limit or getattr(req, "response_format", None) or not req.messages:
         return None
     if getattr(req, "tool_choice", None) not in (None, "auto", "none"):

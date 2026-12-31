@@ -19,13 +19,13 @@
 
 **Automatic excerpts** are on in both modes. Send a long shipping schedule once. Ask “When is the Seoul delivery?” and then “When is the Busan delivery?” The server finds the Busan row and shows it to the model again.
 
-**재부팅 후에도** 저장한 채팅을 열고 질문만 입력하면 됩니다. 앱이 이전 원문을 함께 보내야 합니다. 요약이나 파일 이름만으로는 원문을 찾을 수 없습니다.
+**Pi · OpenCode · Hermes · OMP**에서 중간에 도구를 써도 됩니다. 예를 들어 엔진과 Pi를 다시 켜고 `/resume`으로 대화를 연 다음, 파일을 읽고 코딩을 마친 뒤 “처음 붙여 넣은 표에서 서울 배송일은?”이라고 물어보세요. 사용자가 붙여 넣은 표에서만 발췌합니다. 도구로 읽은 파일은 발췌에서 제외합니다.
 
-**After a restart**, reopen the saved chat and ask your next question. Your app must send the original document with the conversation. A summary or filename alone cannot supply the original lines.
+**Pi, OpenCode, Hermes and OMP** can use tools between questions. For example, restart the engine and Pi, run `/resume`, and finish a coding task that reads a file. Then ask “When is the Seoul delivery in the table I pasted earlier?” The server quotes the pasted table and excludes file contents returned by tools.
 
-**Pi · OpenCode · Hermes · OMP**에서도 도구를 끄지 않고 일반 문답에 쓸 수 있습니다. Pi에서 `/resume`으로 대화를 열면 첫 질문을 보낼 때 발췌합니다. 요청에 실제 도구 호출·결과나 이미지가 들어 있으면 건너뜁니다.
+앱이 질문과 함께 **이전 원문**을 보내야 합니다. 요약이나 파일 이름만 남으면 발췌할 수 없습니다. 도구 호출이 진행 중이거나 이미지가 포함된 요청은 건너뜁니다.
 
-**Pi, OpenCode, Hermes and OMP** can keep tools enabled for text chats. In Pi, excerpts run when you ask your first question after `/resume`. Requests containing tool calls, tool results or images skip extraction.
+Your app must send **the original text** with the question. A summary or filename alone cannot supply the original rows. Requests with unfinished tool calls or images skip extraction.
 
 API · 질문 앞의 내용이 32,768토큰을 넘을 때 작동합니다. `messages`에 원문을 남겨 두세요.<br>
 API · Excerpts require more than 32,768 tokens before the question. Keep the original document in `messages`.

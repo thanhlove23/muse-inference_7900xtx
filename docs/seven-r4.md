@@ -116,26 +116,32 @@ DoSA에서도 `MUSE_EN_THINK_PROMPT=0 muse-inference serve --mode dosa`로 끌 �
 | 재부팅 후 파일 이름이나 요약만 보낸 경우 | 원래 배송표에서 발췌할 수 없습니다. |
 | 배송표가 빠지고 새 질문만 남은 대화 | 캐시가 남아 있어도 발췌를 건너뜁니다. |
 | 사용 가능한 도구 목록만 포함된 일반 문답 | 도구를 끄지 않아도 발췌합니다. |
-| 도구 호출 기록, 도구 결과, 이미지가 포함된 대화 | 발췌를 건너뜁니다. |
+| 도구 작업을 마친 뒤 사용자가 이전 표를 다시 질문 | 사용자가 붙여 넣은 원문에서 찾습니다. 도구 결과는 검색 대상에서 뺍니다. |
+| 도구의 반환값에만 원문이 있는 경우 | 파일 내용은 발췌하지 않습니다. |
+| 미완료 호출, 짝이 맞지 않는 도구 결과, 이미지가 포함된 대화 | 발췌를 건너뜁니다. |
 
 앱이 이전 대화를 함께 보내면 사용자는 질문만 입력하면 됩니다. API로 직접 요청할 때는 `messages`에 원문을 남겨 두세요.
-본문과 질문을 한 메시지로 보낼 때는 줄을 바꿔 질문하세요. 짧은 후속 질문에는 긴 사용자 메시지 중 가장 최근 것 하나를 검색합니다.
-시스템 지시와 모델 답변은 발췌하지 않습니다.
+본문과 질문을 한 메시지로 보낼 때는 줄을 바꿔 질문하세요. 짧은 후속 질문에는 가장 최근에 붙여 넣은 긴 사용자 메시지를 검색합니다.
+완료된 도구 작업이 있으면 최근 문서에서 일치하는 행을 찾지 못했을 때 이전 문서로 넘어갑니다. 한 번에 한 문서에서만 발췌합니다.
+시스템 지시, 모델 답변, 도구 인수와 결과는 발췌하지 않습니다.
 
-**Pi에서 `/resume`을 쓰는 경우** 대화를 열 때 Pi가 저장한 기록을 읽습니다. 첫 질문을 보내면 Muse가 전달받은 본문을 검색한 뒤 모델이 입력을 처리합니다.
+**Pi에서 `/resume`을 쓰는 경우** 대화를 열 때 Pi가 저장한 기록을 읽습니다. 엔진을 재시작한 뒤 파일을 읽고 코딩을 마친 다음 “처음 표에서 서울 배송일은?”이라고 질문해도 됩니다.
+Muse는 질문을 받은 시점에 대화에 남아 있는 표를 검색합니다. 도구가 다른 날짜를 반환해도 그 결과를 발췌문에 넣지 않습니다.
 에이전트가 본문을 요약해 버렸거나 파일을 읽은 도구의 결과에만 본문이 있다면 원래 행을 발췌할 수 없습니다.
-Pi, OpenCode, Hermes, OMP에서 일반 텍스트로 붙여 넣은 배송표와 첫 후속 질문을 확인했습니다. 서버는 앱 이름과 관계없이 `content` 문자열과 텍스트 전용 블록 목록을 처리합니다.
+Pi, OpenCode, Hermes, OMP에서 대화를 복원하고 파일 읽기를 마친 뒤 보낸 질문을 확인했습니다. 서버는 앱 이름과 관계없이 `content` 문자열과 텍스트 전용 블록 목록을 처리합니다.
 
-CPU가 PHOTON 방식으로 질문과 단어가 겹치는 원문을 최대 3줄, 줄당 48토큰까지 찾아 이번 질문 바로 앞에 붙입니다.
+CPU가 질문과 단어가 겹치는 원문을 최대 3줄, 줄당 48토큰까지 찾아 이번 질문 바로 앞에 붙입니다.
+도구 작업 뒤에는 사용자 문서만 따로 떼어 PHOTON으로 후보를 찾습니다. 분리한 문서와 질문이 32,768토큰 이하면 문서의 각 줄을 직접 대조합니다.
 질문 앞의 텍스트가 직전 색인과 완전히 같으면 CPU에 저장해 둔 토큰 ID를 검색하고 글자 위치를 이용해 원문에서 줄을 복사합니다.
 그 사이 답변이 추가되는 등 앞부분이 바뀌면 새로 색인을 만듭니다.
 GPU의 KV 캐시는 모델의 계산을 재사용하는 데 쓰입니다. 요청에서 빠진 원문은 KV나 이전 색인에서 찾을 수 없습니다.
 원문과 클라이언트의 대화 내역은 그대로 유지됩니다. 발췌가 정답을 보장하지는 않습니다.
 
-Both modes search the text in the current request on the CPU. For a short follow-up, include the most recent long user message in `messages`.
+Both modes search the text in the current request on the CPU. Include the pasted document in `messages` when asking a short follow-up.
 After a restart the server can rebuild the index from the original text. A session ID, summary or filename alone cannot restore the original rows.
-In Pi, the first follow-up after `/resume` sends the restored conversation. The server accepts strings and lists of plain text blocks, including requests that only declare available tools.
-Any tool calls, tool results or media in the submitted history disable excerpts. A document available only as a tool result is ineligible.
+In Pi, you can use `/resume`, finish a tool-assisted coding task, and then ask about your pasted table. The server accepts strings and lists of plain text blocks.
+After completed tool calls, the server searches long user messages from newest to oldest and quotes the first matching document. It excludes tool arguments and results from the search.
+If the isolated document and question fit in 32,768 tokens, the CPU checks the lines directly. Unfinished calls, unmatched results and media disable extraction.
 An exact prefix match lets the CPU reuse token IDs and character offsets. Neither this index nor the GPU KV cache can recover a document omitted from the request.
 
 검색할 접두부가 32,768토큰 이하이거나 짧은 질문과 일치하는 행이 없으면 발췌를 추가하지 않습니다.
