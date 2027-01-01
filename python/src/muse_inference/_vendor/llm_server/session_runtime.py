@@ -174,6 +174,7 @@ class _WorkerRequest:
     prompt_segments: Optional[list]
     ignore_eos: bool = False
     max_new_tokens_is_default: bool = False
+    excerpt_tail_tokens: int = 0
 
 
 def _copy_stats(stats: GenStats, s) -> None:
@@ -876,6 +877,7 @@ class SessionRuntime:
             max_new_tokens_is_default=options.max_new_tokens_is_default,
             session_id=session_id,
             prompt_segments=prompt.segments,
+            excerpt_tail_tokens=getattr(prompt, "excerpt_tail_tokens", 0),
         )
 
         self._ensure_healthy()

@@ -1,11 +1,11 @@
-# Releasing muse-inference · r14.1(nvfp4)
+# Releasing muse-inference · r14.3(nvfp4)
 
-This release uses a manual GitHub release with tag `r14.1-nvfp4` and title
-`r14.1(nvfp4)`. The upstream multi-platform workflows in this checkout do
+This release uses a manual GitHub release with tag `r14.3-nvfp4` and title
+`r14.3(nvfp4)`. The upstream multi-platform workflows in this checkout do
 not build the Seven r14 release. Do not use a `v*` tag for this procedure.
 
 Build the Linux x86-64 wheel from a clean checkout with `python3 -m build --wheel`.
-Run `python3 packaging/check_wheel.py --install dist/muse_inference-0.1.0rc13+rocm10.0.rdna3.r14.1.nvfp4-py3-none-linux_x86_64.whl` and install the
+Run `python3 packaging/check_wheel.py --install dist/muse_inference-0.1.0rc13+rocm10.0.rdna3.r14.3.nvfp4-py3-none-linux_x86_64.whl` and install the
 wheel in an isolated environment on the [supported GPU](../README.md).
 Run `muse-inference pull glimmer` and verify the installed wheel with
 `python3 packaging/smoke_wheel.py --format ptn --model /absolute/path/to/model.ptn --native-device gpu`.

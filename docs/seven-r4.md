@@ -1,4 +1,4 @@
-# r14.1(nvfp4) · Seven 배포 구성
+# r14.3(nvfp4) · Seven 배포 구성
 
 ## 설치 및 업그레이드 · Install or upgrade
 
@@ -11,8 +11,8 @@ Activate your virtual environment first. The same commands upgrade r8 or r9 and 
 Restart the server to load the new engine.
 
 ```bash
-base=https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r14.1-nvfp4
-wheel=muse_inference-0.1.0rc13+rocm10.0.rdna3.r14.1.nvfp4-py3-none-linux_x86_64.whl
+base=https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r14.3-nvfp4
+wheel=muse_inference-0.1.0rc13+rocm10.0.rdna3.r14.3.nvfp4-py3-none-linux_x86_64.whl
 asset=${wheel/+/.}
 curl -fL "$base/$asset" -o "$asset" &&
 curl -fL "$base/$asset.sha256" -o "$asset.sha256" &&
@@ -30,16 +30,16 @@ muse-inference pull glimmer
 기본 배포 대상은 Linux x86-64, ROCm 10.x, gfx1100입니다. Python 패키지에는 사전 빌드한
 네이티브 워커, HIP 커널, CPU 백엔드, 토크나이저, 그래프와 변환용 오프셋이 들어 있습니다.
 모델 가중치는 포함하지 않습니다. PyPI의 다른 배포판과 구분하려면 설치 후
-`muse-inference --version`에서 `r14.1(nvfp4)`를 확인하세요. pip 패키지 버전은 `0.1.0rc13+rocm10.0.rdna3.r14.1.nvfp4`입니다.
+`muse-inference --version`에서 `r14.3(nvfp4)`를 확인하세요. pip 패키지 버전은 `0.1.0rc13+rocm10.0.rdna3.r14.3.nvfp4`입니다.
 
 설치한 두 모드의 네이티브 파일을 확인할 때는 아래 SHA-256을 사용하세요.
 
 | 모드 | 파일 | SHA-256 |
 |---|---|---|
 | Dense | `_native/libggml-hip.so` | `5d861708b80e163deb49e84864c944840e4e322a74e96553b2d353944ca2eb91` |
-| Dense | `_native/muse_glimmer_batching_worker` | `be48d4c224c8263e847aa2d6790b94fa29a5a4004e6ba267acc38ebba316e576` |
+| Dense | `_native/muse_glimmer_batching_worker` | `f3b72af705ca96553d1db9a432ca50a6340d03c66e50f6ff140b33d1d2b2465b` |
 | DoSA | `_native_dosa/libggml-hip.so` | `77e5ef109676628c5479143e07edf9b11fc5b1449033b6610972db4f14c50886` |
-| DoSA | `_native_dosa/muse_glimmer_batching_worker` | `3ddf18d2dfc7a39cdaddda384d83ad62d29b167b9bc01cb8029ff17b15ac1254` |
+| DoSA | `_native_dosa/muse_glimmer_batching_worker` | `6f18da226aa024eeff5ca9693be011219c68fbc34da787da9693246434337ca3` |
 
 r14는 R4의 모델 그래프와 변환 형식을 유지하므로 기존 `native-nvfp4-r4` 모델 디렉터리를 재사용합니다.
 이전 엔진에서 만든 프리픽스 캐시는 새 네임스페이스로 분리합니다.
@@ -57,7 +57,7 @@ r14는 R4의 모델 그래프와 변환 형식을 유지하므로 기존 `native
 공식 저장소의 `native-int4/` 경로에서는 초안과 비전 보조 파일만 받습니다. 본체는 NVFP4 전용입니다.
 `pull glimmer`가 다운로드와 변환을 자동으로 처리하며 `serve`에서는 변환을 반복하지 않습니다.
 
-두 모델 변형 모두 [r14.1 GitHub Release](https://github.com/thanhlove23/muse-inference_7900xtx/releases/tag/r14.1-nvfp4)에서
+두 모델 변형 모두 [r14.3 GitHub Release](https://github.com/thanhlove23/muse-inference_7900xtx/releases/tag/r14.3-nvfp4)에서
 `eagle3_v6_direct64k.bin`과 `language.bin`을 추가로 받습니다. 미러를 사용할 때는 `MUSE_R14_RELEASE_BASE_URL`에 두 파일이 있는 디렉터리의 URL을 지정하세요.
 `--no-vision`은 비전 파일만 제외합니다. 두 보조 파일이 모델 옆에 있으면 `serve`가 EAGLE-3 v6와 W4a 한국어 하이브리드 경로를 활성화합니다.
 둘 중 하나라도 없으면 DFlash-2를 사용합니다.
@@ -95,7 +95,7 @@ Dense로 돌아오려면 서버를 종료한 뒤 옵션 없이 `muse-inference s
 
 ### 영어 추론과 초안 모델
 
-R14.1의 Dense와 DoSA는 채팅 입력을 만들 때 모델에 영어로 간결하게 추론하고 사용자 언어로 답하도록 지시합니다.
+R14.3에서 Dense와 DoSA가 자동으로 추가하는 지시는 `Think in English.` 한 문장입니다. 답변의 언어나 길이를 지정하지 않습니다.
 첫 시스템 또는 개발자 메시지에 같은 지시가 있으면 중복 추가하지 않습니다. 이 지시로 실제 추론 언어나 속도가 보장되지는 않습니다.
 기존 프롬프트를 그대로 쓰려면 `MUSE_EN_THINK_PROMPT=0 muse-inference serve`로 시작하세요.
 DoSA에서도 `MUSE_EN_THINK_PROMPT=0 muse-inference serve --mode dosa`로 끌 수 있습니다. `reasoning_effort` 설정은 그대로 적용됩니다.
@@ -106,49 +106,71 @@ DoSA에서도 `MUSE_EN_THINK_PROMPT=0 muse-inference serve --mode dosa`로 끌 �
 
 ### 자동 발췌
 
-**긴 문서를 한 번 보내고 여러 번 물어볼 수 있습니다.** Dense와 DoSA 모두 자동으로 발췌합니다.
-예를 들어 긴 배송표를 보내고 “서울 배송일은?”이라고 물은 뒤 “부산 배송일은?”이라고 입력하면, 서버가 표에서 `부산 배송일 3월 6일`을 찾아 새 질문 바로 앞에 붙입니다.
+**R14.3**에서 Dense와 DoSA는 현재 요청의 `messages`에 있는 문서를 CPU로 검색합니다.
+예를 들어 처음 붙여 넣은 표에는 서울 배송일이 3월 4일이고, 나중에 읽은 파일에는 9월 18일이라고 가정합니다.
 
-| 채팅 앱이 서버에 보낸 내용 | 발췌 동작 |
+| 질문 또는 요청 상태 | 동작 |
 |---|---|
-| 이전 배송표가 포함된 대화와 새 질문 | 배송표에서 관련 행을 찾습니다. |
-| 재부팅 후 저장된 채팅에서 원문을 복원해 보낸 경우 | 빈 캐시에서 다시 찾아 발췌합니다. |
-| 재부팅 후 파일 이름이나 요약만 보낸 경우 | 원래 배송표에서 발췌할 수 없습니다. |
-| 배송표가 빠지고 새 질문만 남은 대화 | 캐시가 남아 있어도 발췌를 건너뜁니다. |
-| 사용 가능한 도구 목록만 포함된 일반 문답 | 도구를 끄지 않아도 발췌합니다. |
-| 도구 작업을 마친 뒤 사용자가 이전 표를 다시 질문 | 사용자가 붙여 넣은 원문에서 찾습니다. 도구 결과는 검색 대상에서 뺍니다. |
-| 도구의 반환값에만 원문이 있는 경우 | 파일 내용은 발췌하지 않습니다. |
-| 미완료 호출, 짝이 맞지 않는 도구 결과, 이미지가 포함된 대화 | 발췌를 건너뜁니다. |
+| “처음 붙여 넣은 표에서 서울 배송일은?” | 사용자 원문의 3월 4일을 `[원문 발췌]`로 표시합니다. |
+| “아까 읽은 배송표.txt에서 서울 배송일은?” | 9월 18일을 경로와 줄 번호가 있는 별도 도구 결과로 인용합니다. |
+| “서울 배송일은?”에 두 출처가 모두 일치 | 출처가 불명확해 발췌를 생략합니다. |
+| 파일 이름, 요약, 세션 ID만 남아 있는 경우 | 파일을 다시 열거나 색인에서 원문을 복원하지 않습니다. |
+| 미완료 호출, 짝이 맞지 않는 결과, 미디어, 강제 도구 호출, 구조화된 응답 요청 | 원래 입력을 유지합니다. |
 
-앱이 이전 대화를 함께 보내면 사용자는 질문만 입력하면 됩니다. API로 직접 요청할 때는 `messages`에 원문을 남겨 두세요.
-본문과 질문을 한 메시지로 보낼 때는 줄을 바꿔 질문하세요. 짧은 후속 질문에는 가장 최근에 붙여 넣은 긴 사용자 메시지를 검색합니다.
-완료된 도구 작업이 있으면 최근 문서에서 일치하는 행을 찾지 못했을 때 이전 문서로 넘어갑니다. 한 번에 한 문서에서만 발췌합니다.
-시스템 지시, 모델 답변, 도구 인수와 결과는 발췌하지 않습니다.
+**Pi에서 대화 재개** · 엔진을 재시작한 뒤에도 `/resume`으로 열어 원문이 포함된 기록을 다시 보내면 검색할 수 있습니다.
+Pi·OMP의 `read`, OpenCode의 줄 번호가 있는 `read`, Hermes의 JSON 형식 `read_file`을 지원합니다.
+호출 ID와 결과가 일치해야 하며, 시스템 지시나 이전 답변, 명령 출력, 쓰기·편집 결과는 인용하지 않습니다.
+읽기 실패 표시나 출처 표식을 위조할 수 있는 내용이 있으면 생략합니다. 확인할 수 있는 내용은 앱이 보낸 범위로 한정됩니다.
+같은 경로를 처음부터 다시 읽으면 최신 결과로 바꾸고, 중간부터 읽으면 이전 결과 중 그 위치 앞의 내용만 유지합니다.
+경로를 확인할 수 있는 쓰기나 편집 뒤에는 새 읽기가 필요합니다. 외부에서 바뀐 파일은 서버가 감지하지 못합니다.
 
-**Pi에서 `/resume`을 쓰는 경우** 대화를 열 때 Pi가 저장한 기록을 읽습니다. 엔진을 재시작한 뒤 파일을 읽고 코딩을 마친 다음 “처음 표에서 서울 배송일은?”이라고 질문해도 됩니다.
-Muse는 질문을 받은 시점에 대화에 남아 있는 표를 검색합니다. 도구가 다른 날짜를 반환해도 그 결과를 발췌문에 넣지 않습니다.
-에이전트가 본문을 요약해 버렸거나 파일을 읽은 도구의 결과에만 본문이 있다면 원래 행을 발췌할 수 없습니다.
-Pi, OpenCode, Hermes, OMP에서 대화를 복원하고 파일 읽기를 마친 뒤 보낸 질문을 확인했습니다. 서버는 앱 이름과 관계없이 `content` 문자열과 텍스트 전용 블록 목록을 처리합니다.
+**검색 기준** · 질문 앞의 문맥이 8,192토큰 미만이면 발췌하지 않습니다.
+8,192~32,768토큰에서는 정확한 식별자나 여러 단어가 한 행에 함께 나오는 뚜렷한 근거가 필요합니다.
+긴 문서의 일반 텍스트는 기존 CPU 어휘 검색기(BM25·MMR)로 후보를 찾습니다. 원문 프리필이나 KV를 PHOTON으로 압축하지 않습니다. 이름과 `id=42` 같은 식별자는 문서에서 직접 찾고,
+주문번호를 물으면 번호의 앞쪽 0까지 대조합니다. 금액이 같거나 공통 항목만 겹치는 다른 지역의 행은 제외합니다.
+승인 상태나 소재지 등을 물을 때 담당자나 팀으로 연결된 행이 한 곳으로 확정되면 한 단계만 따라갑니다.
+같은 통화나 상태를 쓰는 다른 주문은 연결하지 않습니다. 명확한 정정 행을 우선합니다.
+일반 질문에서는 한 문서에서 최대 3개 행 또는 레코드, 각각 48토큰까지 인용합니다.
 
-CPU가 질문과 단어가 겹치는 원문을 최대 3줄, 줄당 48토큰까지 찾아 이번 질문 바로 앞에 붙입니다.
-도구 작업 뒤에는 사용자 문서만 따로 떼어 PHOTON으로 후보를 찾습니다. 분리한 문서와 질문이 32,768토큰 이하면 문서의 각 줄을 직접 대조합니다.
-질문 앞의 텍스트가 직전 색인과 완전히 같으면 CPU에 저장해 둔 토큰 ID를 검색하고 글자 위치를 이용해 원문에서 줄을 복사합니다.
-그 사이 답변이 추가되는 등 앞부분이 바뀌면 새로 색인을 만듭니다.
-GPU의 KV 캐시는 모델의 계산을 재사용하는 데 쓰입니다. 요청에서 빠진 원문은 KV나 이전 색인에서 찾을 수 없습니다.
-원문과 클라이언트의 대화 내역은 그대로 유지됩니다. 발췌가 정답을 보장하지는 않습니다.
+**비교 질문** · “기존.txt의 서울 보관료와 수정.txt의 부산 보관료는 각각 얼마야?”처럼 출처와 항목을 지정합니다.
+두세 자료를 비교할 때는 자료마다 근거를 찾습니다. “처음 붙여 넣은 표와 수정.txt의 서울 보관료를 비교해 줘”처럼
+파일과 사용자 자료를 함께 지목해도 파일 내용은 도구 메시지에 남습니다. 사용자 자료는 별도의 번호로 구분합니다.
+한쪽 근거가 없거나 파일 이름이 모호하거나 전체가 256토큰 한도를 넘으면 비교 발췌를 통째로 생략합니다.
+긴 표를 붙인 메시지 끝에서 파일을 지목하면 도구 결과와 표의 역할을 유지하기 위해 발췌를 생략합니다.
+표를 보낸 뒤 다음 메시지에서 파일과의 비교를 요청하면 두 출처를 함께 인용할 수 있습니다.
+한 파일 안에서는 “서울과 부산 보관료는 각각 얼마야?”처럼 두 대상이 공유하는 항목을 물을 수 있습니다.
 
-Both modes search the text in the current request on the CPU. Include the pasted document in `messages` when asking a short follow-up.
-After a restart the server can rebuild the index from the original text. A session ID, summary or filename alone cannot restore the original rows.
-In Pi, you can use `/resume`, finish a tool-assisted coding task, and then ask about your pasted table. The server accepts strings and lists of plain text blocks.
-After completed tool calls, the server searches long user messages from newest to oldest and quotes the first matching document. It excludes tool arguments and results from the search.
-If the isolated document and question fit in 32,768 tokens, the CPU checks the lines directly. Unfinished calls, unmatched results and media disable extraction.
-An exact prefix match lets the CPU reuse token IDs and character offsets. Neither this index nor the GPU KV cache can recover a document omitted from the request.
+**CSV와 JSON** · CSV 헤더와 여러 줄에 걸친 인용 필드를 보존합니다. 임의의 중간 줄부터 읽은 CSV는 레코드 시작을 확인할 수 없어 생략합니다.
+JSON 객체, 객체 배열, 한 줄에 한 객체가 있는 JSONL을 원문 그대로 인용합니다. 잘린 레코드나 너무 긴 레코드는 나눠 붙이지 않습니다.
+메시지 전체가 유효한 표나 JSON이면 마지막 행에 물음표가 있어도 자료로 유지합니다.
+질문, 요청문, 검색어 모두 사용할 수 있습니다. 예를 들어 “서울 운송코드”만으로도 근거가 충분하면 발췌합니다.
 
-검색할 접두부가 32,768토큰 이하이거나 짧은 질문과 일치하는 행이 없으면 발췌를 추가하지 않습니다.
-질문부터 채팅 템플릿 끝까지 256토큰 안에 들어야 하고, 발췌를 붙인 뒤에도 같은 제한을 만족해야 합니다.
-강제 도구 선택, 멀티미디어, 구조화 응답, 토큰 단위 세션 재생, 긴 질문, 컨텍스트가 부족한 경우에도 원래 입력을 유지합니다.
-발췌가 추가되면 모델의 입력 토큰 수에 포함됩니다. CPU 검색 시간은 요청 시간에 포함됩니다.
+**캐시와 토큰 재생** · 세션과 문서 내용에 따라 토큰 ID, 위치, 길이, 레코드 경계를 재사용합니다. 템플릿마다 최대 32개 항목과 32MiB의 예산을 적용합니다.
+발췌는 현재 요청에만 넣습니다. 다음 턴에는 발췌 직전까지의 깨끗한 KV만 재사용합니다. 질문과 답변의 KV에도 발췌의 영향이 남기 때문에 그 뒷부분은 다시 계산합니다. 세션에서 발췌를 쓴 답변의 생성 토큰은 재삽입하지 않습니다. 다음 요청에 클라이언트가 보낸 대화로 해당 턴을 다시 구성하며 이전 일반 답변의 토큰은 유지합니다.
+원문 파일과 클라이언트가 다시 보낸 답변은 대화에 남습니다. 답변에 이미 인용된 내용도 다음 대화에 영향을 줄 수 있습니다.
+발췌부터 질문과 템플릿 끝까지 256토큰을 넘거나 답변 생성 예산이 부족해지면 원래 입력을 유지합니다.
+발췌는 모델 입력 토큰 수에, CPU 검색 시간은 요청 시간에 포함됩니다. 발췌가 정답을 보장하지는 않습니다.
 네이티브 어휘 검색은 Nefon의 MIT 라이선스 구현을 사용하며 저작권 고지는 패키지의 `THIRD_PARTY_NOTICES`에 있습니다.
+
+**Automatic excerpts in R14.3** · Both modes search the current request. To resume a conversation, include the original text or a completed, ID-matched file read in `messages`.
+Pi and OMP plain-text reads, OpenCode numbered reads and Hermes `read_file` JSON results are supported.
+Name the file or specify the pasted table when the sources disagree. File excerpts stay in a separate tool message with the path and line numbers.
+A filename, session ID or summary alone cannot restore omitted data. Writes and edits invalidate matching reads. The server cannot observe external changes.
+Unfinished calls, mismatched results, media, forced tools and structured responses disable extraction.
+
+Below 8,192 prefix tokens, extraction is off. Through 32,768 tokens, the match must be strong. The server prioritizes rare literal identifiers and follows at most one unambiguous link.
+Numeric order IDs must match their key fields, including leading zeros. A shared currency or status does not link orders.
+A complete CSV or JSON message stays intact. Requests can be questions, commands, or keywords.
+A single-source lookup quotes at most three complete rows or records of up to 48 tokens each, including any CSV header. It preserves multiline CSV fields and JSON object boundaries.
+For comparisons, name two or three sources and the fields to compare. Pasted passages keep their labels and file data stays in tool messages.
+If a source is ambiguous, a match is missing or the combined evidence exceeds the budget, the whole comparison is skipped.
+To compare a long paste with a file, ask in a subsequent message. A file request at the end of the paste skips extraction to preserve message roles.
+
+An index cache scoped by session and content uses a budget of 32 entries and 32 MiB per template. The requested output allowance is preserved.
+Excerpts are request-local. KV reuse stops before the temporary excerpt because subsequent keys and values also depend on it. The server recomputes that suffix from the conversation. The CPU lexical ranker does not compress prefill or KV. Named sessions replay augmented turns from the messages supplied by the client. Exact token replay remains available for other turns.
+The original material and any answer the client sends back remain part of the conversation.
+The query may be a question, an instruction or keywords. Later retrieval omits recognized questions and commands at the end of an earlier pasted document. Valid CSV and JSON records remain intact.
+The excerpt, question and remaining template must fit in 256 tokens. Excerpts count toward the prompt length and do not guarantee a correct answer.
 
 일반 접두 캐시와 2,048토큰 슬라이딩 윈도는 유지합니다. Dense에서는 반복 중단 기능이 꺼져 있습니다. 모델이 반복을 계속할 수 있으니 요청에 출력 한도를 지정하세요.
 샘플링과 NVFP4 양자화 설정은 유지합니다. 모델의 모든 정답이나 FP16 KV와의 출력 일치를 보장하지 않습니다.

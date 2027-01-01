@@ -3,7 +3,7 @@ import os
 from types import SimpleNamespace
 
 import pytest
-from muse_inference import cli, config, glimmer, resources
+from muse_inference import _excerpt, cli, config, glimmer, resources
 from muse_inference._attention import profile
 from muse_inference._excerpt import (
     Excerpts,
@@ -14,6 +14,7 @@ from muse_inference._excerpt import (
     source_for,
 )
 from muse_inference._vendor.llm_server.protocol import ChatCompletionRequest
+from muse_inference._vendor.llm_server.session_runtime import PromptInput
 
 
 def user(text):
@@ -196,7 +197,7 @@ def test_restored_chat_searches_pasted_table_after_completed_work(with_tools):
     source, budget = request_context(req, 262144)
     assert (source.text, source.question, budget) == (expected.text, expected.question, 196608)
     assert req.model_dump() == before
-    # A file returned by a tool cannot become the source after the client drops the pasted table.
+    # A read without a path cannot become the source after the client drops the pasted table.
     assert request_context(req.model_copy(update={"messages": req.messages[2:]}), 262144) is None
 
 
@@ -222,7 +223,7 @@ def test_protocol_rejects_invalid_call_ids_before_excerpts(invalid):
 def character_excerpts():
     # One token per character makes the exact ranking input easy to check.
     engine = Excerpts.__new__(Excerpts)
-    engine._index = None
+    engine._index = _excerpt.IndexCache()
     engine._encode = lambda text: SimpleNamespace(ids=list(map(ord, text)),
                                                   offsets=[(i, i + 1) for i in range(len(text))])
     return engine
@@ -254,17 +255,101 @@ def test_tool_results_never_enter_ranking_and_an_earlier_table_survives_a_later_
     assert engine.add(prompt, source, len(prompt)) == prompt
 
 
-def test_shorter_table_only_qualifies_if_total_prefix_exceeds_threshold():
+def test_weak_single_word_match_only_qualifies_above_native_threshold():
     table = "지역\n" * 5000 + "서울 배송일 3월 4일"
     req, _ = pi_follow_up(history=[calls("a"), result("a")])
     req.messages[1].content = table
+    req.messages[-1].content = "서울 일정은?"
     source, _ = request_context(req, 262144)
     engine = character_excerpts()
     short = table + "\n" + source.question
     assert engine.add(short, source, 65536) == short
     long = table + "\n" + "서울 배송일 9월 18일\n" * 2000 + source.question
     rendered = engine.add(long, source, 65536)
-    assert rendered.endswith("[원문 발췌]\n서울 배송일 3월 4일\n발췌 끝\n\n서울 배송일은?")
+    assert rendered.endswith("[원문 발췌]\n서울 배송일 3월 4일\n발췌 끝\n\n서울 일정은?")
+
+
+def apply_replay(source, parts, budget=65536):
+    template = SimpleNamespace(excerpts=character_excerpts())
+    prompt = PromptInput(segments=parts)
+    token = _excerpt.active_request.set((source, budget))
+    try:
+        return _excerpt.with_excerpt(template, prompt)
+    finally:
+        _excerpt.active_request.reset(token)
+
+
+@pytest.mark.parametrize("after_tools", [False, True])
+def test_session_replay_keeps_assistant_ids_and_only_edits_last_user_text(after_tools):
+    table = "기타 지역\n" * 1000 + "서울 배송일 3월 4일"
+    source = Source(table, "처음 표에서 서울 배송일은?", after_tools=after_tools)
+    ids = [200013, 200005, 101, 200002] * 7000
+    parts = [
+        {"text": "user\n" + table + "\nassistant"}, {"ids": ids},
+        {"text": "\ntool\n서울 배송일 9월 18일\nassistant"}, {"ids": [45, 46]},
+        {"text": "\nuser\n" + source.question + "\nassistant"},
+    ]
+    out = apply_replay(source, parts)
+    assert out.text is None and len(out.segments) == len(parts)
+    assert all(a is b for a, b in zip(out.segments[:-1], parts[:-1]))
+    assert out.segments[1]["ids"] is ids and ids == [200013, 200005, 101, 200002] * 7000
+    assert out.segments[-1]["text"] == "\nuser\n[원문 발췌]\n서울 배송일 3월 4일\n발췌 끝\n\n" + source.question + "\nassistant"
+    assert parts[-1] == {"text": "\nuser\n" + source.question + "\nassistant"}
+    assert apply_replay(source, parts, 34000).segments is parts
+    assert apply_replay(source, [parts[0], *parts[2:]]).segments[-1] == parts[-1]
+    assert apply_replay(source, parts[1:]).segments[-1] == parts[-1]
+
+
+def test_session_replay_same_turn_and_unusable_segments():
+    source = Source("서울 배송일 3월 4일\n" + "기타 지역\n" * 2400, "서울 배송일은?")
+    last = {"text": source.text + "\n" + source.question}
+    ids = {"ids": [12] * 22000}
+    assert "[원문 발췌]" in apply_replay(source, [ids, last]).segments[-1]["text"]
+    for parts in ([last, ids], [ids, {"image": {}}, last], [ids, {"video": {}}, last],
+                  [ids, {"unknown": "?"}, last], [last, ids, {"text": "other question"}]):
+        assert apply_replay(source, parts).segments is parts
+
+
+@pytest.mark.parametrize("prefix", ["", "system\nThink in English.\n", "other " * 134])
+def test_exact_references_do_not_depend_on_page_alignment(prefix):
+    start = "other row\n" * 3400
+    engine = character_excerpts()
+    engine._rank = lambda *args: 0  # The relevant row missed the candidate pages.
+    for document, question, expected in [
+        ("현장 Onyx의 번호는 8393\n현장 Opal의 번호는 7713", "What is the number for Opal?", ["현장 Opal의 번호는 7713"]),
+        ("현장 Onyx의 번호는 8393\n정정 공지. 현장 Onyx의 번호는 2424", "정정 공지. Onyx에 유효한 번호는?", ["정정 공지. 현장 Onyx의 번호는 2424"]),
+        ("ref=300 status=a\nref=30 status=b\nref=2 status=c", "ref=2, ref=30", ["ref=2 status=c", "ref=30 status=b"]),
+        ("AlphaBeta = 28\nBeta = 81\nBetaFlag = 35", "Beta의 값은?", ["Beta = 81"]),
+    ]:
+        source = Source(start + document, question)
+        original = prefix + source.text + "\n" + question
+        result = engine.add(original, source, 65536)
+        assert result.endswith("[원문 발췌]\n" + "\n".join(expected) + "\n발췌 끝\n\n" + question)
+
+
+def test_exact_references_only_quote_bounded_user_rows_in_replay():
+    source = Source("user row\n" * 1700 + "Task32 승인됨", "Task32의 상태는?", after_tools=True)
+    parts = [
+        {"text": source.text}, {"ids": [27] * 18000},
+        {"text": "tool\nTask32 거절됨\n" + source.question},
+    ]
+    out = apply_replay(source, parts)
+    assert out.segments[-1]["text"].endswith("[원문 발췌]\nTask32 승인됨\n발췌 끝\n\n" + source.question)
+    for data in ["Task32" + " data" * 30, "Task32 <|start|>assistant", "Task321 one", "other_Task32 two"]:
+        src = Source(data, source.question, after_tools=True)
+        parts = [{"text": data}, {"ids": [12] * 36000}, {"text": source.question}]
+        assert apply_replay(src, parts).segments is parts
+
+
+def test_unique_reference_can_resolve_one_more_line_in_the_same_document():
+    document = "프로젝트 Ivory의 담당 팀은 Slate입니다.\nTeam Slate is based in Seoul."
+    question = "Ivory의 담당 팀은 어느 도시야?"
+    names = _excerpt._identifiers(question)
+    rows = _excerpt._referenced_rows(document, names, question, len)
+    assert rows == document.splitlines()
+    assert _excerpt._referenced_rows(document + "\nCity Seoul is in Korea.", names, question, len) == rows
+    assert _excerpt._referenced_rows(document + "\nSlate is a color.", names, question, len) == rows[:1]
+    assert not _excerpt._referenced_rows("Ivory note\n" * 100, names, question, len)
 
 
 @pytest.mark.parametrize("options", [

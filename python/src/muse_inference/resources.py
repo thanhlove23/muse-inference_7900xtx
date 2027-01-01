@@ -23,9 +23,9 @@ def native_dir(mode: str = "dense") -> Path:
 
 # Pin the measured pairs. Refuse mixed files even when a different HIP build is on the loader path.
 _PAIRS = {
-    "dense": ("be48d4c224c8263e847aa2d6790b94fa29a5a4004e6ba267acc38ebba316e576",
+    "dense": ("f3b72af705ca96553d1db9a432ca50a6340d03c66e50f6ff140b33d1d2b2465b",
               "5d861708b80e163deb49e84864c944840e4e322a74e96553b2d353944ca2eb91"),
-    "dosa": ("3ddf18d2dfc7a39cdaddda384d83ad62d29b167b9bc01cb8029ff17b15ac1254",
+    "dosa": ("6f18da226aa024eeff5ca9693be011219c68fbc34da787da9693246434337ca3",
              "77e5ef109676628c5479143e07edf9b11fc5b1449033b6610972db4f14c50886"),
 }
 

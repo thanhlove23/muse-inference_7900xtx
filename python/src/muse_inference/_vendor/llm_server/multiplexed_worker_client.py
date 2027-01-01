@@ -838,6 +838,8 @@ class MultiplexedWorkerClient:
             request["prompt_segments" if segments is not None else "prompt"] = (
                 segments if segments is not None else prompt
             )
+            if tail := getattr(config, "excerpt_tail_tokens", 0):
+                request["excerpt_tail_tokens"] = tail
             session_id = getattr(config, "session_id", None)
             if session_id:
                 request["session_id"] = session_id

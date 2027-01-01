@@ -9,7 +9,7 @@ from importlib.metadata import PackageNotFoundError, version
 from .client import Client
 
 __all__ = ["Client", "__version__"]
-RELEASE_NAME = "r14.1(nvfp4)"
+RELEASE_NAME = "r14.3(nvfp4)"
 __version__ = "0.1.0rc13"
 with contextlib.suppress(PackageNotFoundError):
     # A ROCm wheel adds a local version label, for example 0.1.0rc7+rocm10.0.

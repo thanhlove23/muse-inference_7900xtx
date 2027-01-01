@@ -55,7 +55,7 @@ def test_r14_native_payload():
             "5d861708b80e163deb49e84864c944840e4e322a74e96553b2d353944ca2eb91"
         )
         assert hashlib.sha256(payload.read("muse_glimmer_batching_worker")).hexdigest() == (
-            "be48d4c224c8263e847aa2d6790b94fa29a5a4004e6ba267acc38ebba316e576"
+            "f3b72af705ca96553d1db9a432ca50a6340d03c66e50f6ff140b33d1d2b2465b"
         )
 
 
@@ -101,7 +101,7 @@ def test_profile_only_applies_to_nvfp4(tmp_path, monkeypatch):
                          "MUSE_DOWN_PREFETCH", "MUSE_DOSA_V5"):
                 assert os.environ[flag] == "1"
             assert os.environ["MUSE_NV4_PREFIX_NAMESPACE"] == (
-                "ffc9d0db57a3a93d34618a89ae94cd69517ce55ddc0e28ede20c8878800188d5"
+                "9b5eac88bb0f4771f8affe8986044ecab7cf837cff79cbd5194d3466ef46ebf8"
             )
     assert os.environ["MUSE_SPEC_TREE_TEMP"] == "1.5"
     assert os.environ["MUSE_SWA_KV_PATCH"] == "1"
@@ -152,7 +152,7 @@ def test_r14_public_cli(tmp_path):
             text=True, capture_output=True, timeout=20,
         )
 
-    assert cli("--version").stdout.strip() == "r14.1(nvfp4)"
+    assert cli("--version").stdout.strip() == "r14.3(nvfp4)"
     assert "Seven r14" in cli("serve", "--help").stdout
     assert "--variant" not in cli("pull", "--help").stdout
     listing = cli("pull", "--list")

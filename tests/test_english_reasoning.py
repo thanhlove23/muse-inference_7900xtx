@@ -11,7 +11,7 @@ from muse_inference._glimmer_chat import SelectedTemplate
 from muse_inference._vendor.llm_server.protocol import ChatMessage
 from muse_inference.resources import resource_path
 
-DIRECTIVE = "Always think concisely in English before answering in the user's language."
+DIRECTIVE = "Think in English."
 
 
 @pytest.fixture(params=["dense", "dosa"])
@@ -29,7 +29,7 @@ def template(monkeypatch):
         return SelectedTemplate(resource_path("tokenizers/glimmer_1_5"))
 
 
-def test_default_matches_explicit_benchmark_directive(seven, monkeypatch):
+def test_default_only_specifies_reasoning_language(seven, monkeypatch):
     user = ChatMessage(role="user", content="한국어로 한 문장만 답해 줘.")
     system = ChatMessage(role="system", content=DIRECTIVE)
     with seven:
@@ -40,6 +40,20 @@ def test_default_matches_explicit_benchmark_directive(seven, monkeypatch):
         assert implicit.count(DIRECTIVE) == 1
         assert implicit.index(DIRECTIVE) < implicit.index("<|start|>user")
         assert "Reasoning strength: 8." in implicit and user.content in implicit
+        assert renderer._prepare_inputs([user], None) == renderer._prepare_inputs([system, user], None)
+
+
+def test_default_preserves_requested_answer_language_and_length(seven, monkeypatch):
+    with seven:
+        renderer = template(monkeypatch)
+        messages = [
+            ChatMessage(role="system", content="Answer in Spanish in at least five paragraphs."),
+            ChatMessage(role="user", content="바다에 대해 써 줘."),
+        ]
+        prompt = renderer.render(messages)
+        monkeypatch.setenv("MUSE_EN_THINK_PROMPT", "0")
+        plain = template(monkeypatch).render(messages)
+        assert prompt == plain.replace("five paragraphs.", "five paragraphs.\n\nThink in English.", 1)
 
 
 def test_existing_instructions_and_history_are_preserved(seven, monkeypatch):

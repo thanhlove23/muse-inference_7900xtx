@@ -4,6 +4,7 @@
 """Serving adapters for a user-selected HF tokenizer or a Glimmer 1.5 release profile."""
 
 import os
+from dataclasses import dataclass
 
 from . import _excerpt
 from ._vendor.glimmer.chat_template import MuseGlimmerChatTemplate
@@ -11,8 +12,10 @@ from ._vendor.glimmer.framing import token_framing
 from ._vendor.glimmer.serve import MuseGlimmerServingChat
 from ._vendor.llm_server.errors import APIError
 from ._vendor.llm_server.protocol import ChatMessage
+from ._vendor.llm_server.serving_chat import ToolContext
+from ._vendor.llm_server.session_runtime import PromptInput
 
-_ENGLISH_REASONING = "Always think concisely in English before answering in the user's language."
+_ENGLISH_REASONING = "Think in English."
 
 
 def _with_english_reasoning(messages: list[ChatMessage]) -> list[ChatMessage]:
@@ -53,6 +56,13 @@ class SelectedTemplate(MuseGlimmerChatTemplate):
         return super()._prepare_inputs(messages, tools)
 
 
+@dataclass
+class _ExcerptPrompt(PromptInput):
+    """Private worker metadata, separate from the rendered tokens and client messages."""
+
+    excerpt_tail_tokens: int = 0
+
+
 class SelectedTemplateChat(MuseGlimmerServingChat):
     def __init__(self, *args, **kwargs):
         from .vram_budget import check_nvfp4_startup_headroom
@@ -91,7 +101,8 @@ class SelectedTemplateChat(MuseGlimmerServingChat):
     async def _create_with_excerpt(self, req, lease, admission, observer=None):
         if not getattr(self._template, "excerpts", None):
             return await super()._create(req, lease, admission, observer)
-        token = _excerpt.active_request.set(_excerpt.request_context(req, self._max_context))
+        context = _excerpt.request_context(req, self._max_context, engine=self._template.excerpts)
+        token = _excerpt.active_request.set(context)
         try:
             return await super()._create(req, lease, admission, observer)
         finally:
@@ -99,7 +110,47 @@ class SelectedTemplateChat(MuseGlimmerServingChat):
 
     def _with_images(self, prompt, images):
         bound = super()._with_images(prompt, images)
-        return bound if images else _excerpt.with_excerpt(self._template, bound)
+        enriched = bound if images else _excerpt.with_excerpt(self._template, bound)
+        if enriched is bound:
+            return bound
+        # Only the final text segment can change. Tool results and questions
+        # about older messages start the temporary suffix at a special token.
+        before = bound.text if bound.text is not None else bound.segments[-1]["text"]
+        after = enriched.text if enriched.text is not None else enriched.segments[-1]["text"]
+        context = _excerpt.active_request.get()
+        end = before.rfind(context[0].question) if context else len(before)
+        start = before.rfind(_excerpt.USER_HEADER, 0, end)
+        if end < 0 or start < 0 or not after.startswith("<|start|>", start) or before[:start] != after[:start]:
+            return bound
+        if context and before[start + len(_excerpt.USER_HEADER):end].strip():
+            # The current message contains the source document itself. Its
+            # last line break separates the document from the inserted quote.
+            # Glimmer keeps CR/LF separate from the following word. Include
+            # any indentation, which can merge with the first inserted token.
+            line = before.rfind("\n", start, end) + 1
+            if (line <= start or before[line:end].strip() or before[:end] != after[:end]
+                    or not after.startswith(_excerpt._HEADER + "\n", end)):
+                return bound
+            start = line
+        try:
+            length = self._template.count_tokens(after[start:])
+        except (ValueError, RuntimeError, OverflowError, MemoryError):
+            return bound
+        if not length:
+            return bound
+        return _ExcerptPrompt(text=enriched.text, segments=enriched.segments, excerpt_tail_tokens=length)
+
+    async def _create_response(self, req, prompt_input, *args, tool_context=None, **kwargs):
+        if isinstance(prompt_input, _ExcerptPrompt):
+            # The next turn must render the caller's messages. Never splice the
+            # generated ids (including hidden reasoning) from an augmented turn.
+            # This per-response flag also survives streaming and admission retries.
+            if tool_context is None:
+                tool_context = ToolContext()
+            tool_context.skip_replay = True
+        return await super()._create_response(
+            req, prompt_input, *args, tool_context=tool_context, **kwargs
+        )
 
     def _normalize_reasoning(self, req):
         reasoning = req.reasoning or {}

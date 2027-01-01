@@ -4,7 +4,7 @@
 
 **This community fork is optimized for a single AMD Radeon RX 7900 XTX with 24 GB of VRAM.** On first download, it repacks [Meta’s official NVFP4 weights](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-ExecuTorch) for RDNA 3. It runs locally without CUDA or an NVIDIA GPU.
 
-[**r14.1(nvfp4)**](https://github.com/thanhlove23/muse-inference_7900xtx/releases/tag/r14.1-nvfp4) · Linux x86-64 · ROCm 10.x · 256K max · OpenAI 호환 API / OpenAI-compatible API
+[**r14.3(nvfp4)**](https://github.com/thanhlove23/muse-inference_7900xtx/releases/tag/r14.3-nvfp4) · Linux x86-64 · ROCm 10.x · 256K max · OpenAI 호환 API / OpenAI-compatible API
 
 | 실행 명령 / Command | 설명 / Description |
 |---|---|
@@ -19,16 +19,25 @@
 
 **Automatic excerpts** are on in both modes. Send a long shipping schedule once. Ask “When is the Seoul delivery?” and then “When is the Busan delivery?” The server finds the Busan row and shows it to the model again.
 
-**Pi · OpenCode · Hermes · OMP**에서 중간에 도구를 써도 됩니다. 예를 들어 엔진과 Pi를 다시 켜고 `/resume`으로 대화를 연 다음, 파일을 읽고 코딩을 마친 뒤 “처음 붙여 넣은 표에서 서울 배송일은?”이라고 물어보세요. 사용자가 붙여 넣은 표에서만 발췌합니다. 도구로 읽은 파일은 발췌에서 제외합니다.
+**R14.3**에서는 Pi, OpenCode, Hermes, OMP가 다시 보낸 텍스트 파일 읽기 결과도 검색합니다. 예를 들어 Pi에서 `/resume`으로 대화를 열고 “아까 읽은 배송표.txt에서 서울 배송일은?”이라고 물어보세요. “내가 붙여 넣은 표에서”라고 지정하면 사용자 원문에서 찾습니다. 여러 출처에 답이 있고 질문에서 구분할 수 없으면 발췌를 생략합니다.
 
-**Pi, OpenCode, Hermes and OMP** can use tools between questions. For example, restart the engine and Pi, run `/resume`, and finish a coding task that reads a file. Then ask “When is the Seoul delivery in the table I pasted earlier?” The server quotes the pasted table and excludes file contents returned by tools.
+**R14.3** also searches text reads returned by Pi, OpenCode, Hermes and OMP. After `/resume`, ask “When is the Seoul delivery in the file you read?” or specify “in the table I pasted.” Ambiguous matches across sources are skipped.
 
-앱이 질문과 함께 **이전 원문**을 보내야 합니다. 요약이나 파일 이름만 남으면 발췌할 수 없습니다. 도구 호출이 진행 중이거나 이미지가 포함된 요청은 건너뜁니다.
+“기존.txt의 서울 보관료와 수정.txt의 부산 보관료는 각각 얼마야?”처럼 두세 자료를 비교할 수 있습니다. 한쪽 근거가 빠지면 전체 발췌를 생략합니다.
 
-Your app must send **the original text** with the question. A summary or filename alone cannot supply the original rows. Requests with unfinished tool calls or images skip extraction.
+For comparisons, name two or three sources and the fields to look up. All sides must have evidence.
 
-API · 질문 앞의 내용이 32,768토큰을 넘을 때 작동합니다. `messages`에 원문을 남겨 두세요.<br>
-API · Excerpts require more than 32,768 tokens before the question. Keep the original document in `messages`.
+**한 턴만 쓰는 발췌** · R14.1에서는 주로 사용자가 붙여 넣은 자료를 검색했습니다. R14.3은 파일 읽기 결과와 CSV·JSON 레코드도 검색합니다. 다음 턴에 발췌가 남아 문맥을 오염시키지 않도록 발췌 직전까지의 KV만 재사용합니다. 그 뒤는 앱이 보낸 질문과 답변으로 다시 계산합니다. 대화 기록은 그대로 남습니다.
+
+**One-turn excerpts** · R14.1 searched pasted user documents. R14.3 also searches completed file reads and recognizes CSV and JSON records. Reuse stops before the temporary excerpt. The server recomputes the suffix from the conversation the client sends back. This prevents hidden excerpts from carrying over and preserves the visible history.
+
+질문 앞의 문맥이 8,192~32,768토큰이면 뚜렷한 근거가 있을 때만 발췌합니다. 앱은 현재 요청의 `messages`에 원문과 도구 호출·결과를 포함해야 합니다. 서버가 파일을 다시 열지는 않습니다.
+
+With 8,192–32,768 tokens before the question, only strong matches qualify. Include the original document or the tool call and its result in the current request’s `messages`. The server never reopens the file.
+
+**OpenCode**는 기존 세션을 그대로 이어서 쓰세요. 서버가 이전 답변의 토큰을 재사용할 때도 새 질문 앞에 발췌를 붙입니다.
+
+**OpenCode** users can continue the same session. Excerpts work even when the server reuses the exact tokens of earlier replies.
 
 ## 1. 설치 및 업그레이드 / Install or upgrade
 
@@ -45,13 +54,13 @@ python3 -m venv .venv
 source .venv/bin/activate
 ```
 
-아래 명령으로 체크섬을 확인하고 패키지를 설치한 뒤 모델을 받습니다. 파일명의 `0.1.0rc13`은 기본 패키지 버전입니다. `muse-inference --version`에 `r14.1(nvfp4)`가 표시되는지 확인하세요.
+아래 명령으로 체크섬을 확인하고 패키지를 설치한 뒤 모델을 받습니다. 파일명의 `0.1.0rc13`은 기본 패키지 버전입니다. `muse-inference --version`에 `r14.3(nvfp4)`가 표시되는지 확인하세요.
 
-Run the commands below to verify the checksum, install the package and download the model. The filename uses the base version `0.1.0rc13`. Check that `muse-inference --version` shows `r14.1(nvfp4)`.
+Run the commands below to verify the checksum, install the package and download the model. The filename uses the base version `0.1.0rc13`. Check that `muse-inference --version` shows `r14.3(nvfp4)`.
 
 ```bash
-base=https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r14.1-nvfp4
-wheel=muse_inference-0.1.0rc13+rocm10.0.rdna3.r14.1.nvfp4-py3-none-linux_x86_64.whl
+base=https://github.com/thanhlove23/muse-inference_7900xtx/releases/download/r14.3-nvfp4
+wheel=muse_inference-0.1.0rc13+rocm10.0.rdna3.r14.3.nvfp4-py3-none-linux_x86_64.whl
 asset=${wheel/+/.}
 curl -fL "$base/$asset" -o "$asset" &&
 curl -fL "$base/$asset.sha256" -o "$asset.sha256" &&
@@ -84,9 +93,9 @@ For repeated questions about long documents, try **DoSA**. Both modes share the 
 muse-inference serve --mode dosa
 ```
 
-**R14.1부터 두 모드 모두 모델에 영어로 간결하게 추론하고 질문한 언어로 답하도록 요청합니다.** 이 지시를 끄려면 실행 명령 앞에 `MUSE_EN_THINK_PROMPT=0`을 붙이세요. 예를 들어 `MUSE_EN_THINK_PROMPT=0 muse-inference serve --mode dosa`로 실행할 수 있습니다.
+**두 모드 모두 `Think in English.` 한 문장만 추가합니다.** 답변 언어나 길이는 지정하지 않습니다. 이 지시를 끄려면 실행 명령 앞에 `MUSE_EN_THINK_PROMPT=0`을 붙이세요. 예를 들어 `MUSE_EN_THINK_PROMPT=0 muse-inference serve --mode dosa`로 실행할 수 있습니다.
 
-**Starting with R14.1, both modes ask the model to reason briefly in English and answer in the language of the question.** To disable this instruction, prefix either command with `MUSE_EN_THINK_PROMPT=0`, for example `MUSE_EN_THINK_PROMPT=0 muse-inference serve --mode dosa`.
+**Both modes add only `Think in English.`** This leaves the answer language and length unspecified. To disable the instruction, prefix either command with `MUSE_EN_THINK_PROMPT=0`, for example `MUSE_EN_THINK_PROMPT=0 muse-inference serve --mode dosa`.
 
 서버는 여유 VRAM에 맞춰 입력과 출력을 합친 컨텍스트를 256토큰 단위로 자동 설정합니다. 최대 262,144토큰이며 모델 로드 직후 1,500MiB 이상 남아야 합니다. 부족하면 다른 GPU 앱을 닫고 다시 시작하세요.
 
@@ -134,9 +143,9 @@ Use these settings in your chat client.
 
 ## 5. RX 7900 XTX 24GB 실측 / Benchmarks on one RX 7900 XTX
 
-아래 R14 수치는 최초 배포본에서 측정했습니다. 장문 시험에서는 R14.1의 기본 영어 추론 지시를 요청에 직접 넣었습니다. 공식 패키지와 비교한 표준 43건에는 이 지시를 넣지 않았습니다. 아래 향상률은 각 표의 실행 모드나 엔진을 비교한 값입니다.
+아래 R14 수치는 최초 배포본에서 측정했습니다. 장문 시험에는 R14.1에서 쓰던 이전 영어 추론 지시를 직접 넣었습니다. 공식 패키지와 비교한 표준 43건에는 이 지시를 넣지 않았습니다. 아래 향상률은 각 표의 실행 모드나 엔진을 비교한 값입니다.
 
-The R14 figures below come from the original release. Long-context requests explicitly included the English reasoning instruction now enabled by default in R14.1. The 43 standard requests used for the official package comparison omitted it. The speedups compare the modes or engines named in each table.
+The R14 figures below come from the original release. Long-context requests explicitly included the previous English reasoning instruction used in R14.1. The 43 standard requests used for the official package comparison omitted it. The speedups compare the modes or engines named in each table.
 
 ### 240K에서 DoSA를 쓰는 이유 / Why use DoSA at 240K?
 

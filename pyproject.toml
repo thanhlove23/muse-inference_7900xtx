@@ -9,7 +9,7 @@ backend-path = ["build_backend"]
 [project]
 name = "muse-inference"
 version = "0.1.0rc13"
-description = "r14.1(nvfp4) for Meta Muse Glimmer 1.5 on AMD RDNA3 (RX 7900 XTX / gfx1100) with EAGLE-3 v6 and DFlash-2"
+description = "r14.3(nvfp4) for Meta Muse Glimmer 1.5 on AMD RDNA3 (RX 7900 XTX / gfx1100) with EAGLE-3 v6 and DFlash-2"
 dynamic = ["readme", "urls"]
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -36,7 +36,7 @@ dev = ["pytest>=8,<10", "build>=1.2,<2", "setuptools>=77", "wheel>=0.45", "ruff>
 muse-inference = "muse_inference.cli:main"
 
 [tool.muse-inference]
-release-tag = "r14.1-nvfp4"
+release-tag = "r14.3-nvfp4"
 macos-deployment-target = "26.2"
 
 [tool.setuptools.packages.find]

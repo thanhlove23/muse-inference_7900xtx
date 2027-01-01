@@ -19,7 +19,7 @@ import zipfile
 from email.parser import Parser
 from pathlib import Path
 
-R14_SUFFIXES = (".r14.nvfp4", ".r14.1.nvfp4")
+R14_SUFFIXES = (".r14.nvfp4", ".r14.1.nvfp4", ".r14.3.nvfp4")
 SEVEN_SUFFIXES = (".r7.nvfp4", ".r8.nvfp4", ".r9.nvfp4", *R14_SUFFIXES)
 R14_FLAGS = {
     "MUSE_EXCERPT": "1",
@@ -238,7 +238,7 @@ def check_wheel(wheel: Path) -> None:
                     raise ValueError("Inconsistent files in the two native directories")
                 changed = {
                     "libggml-hip.so": "77e5ef109676628c5479143e07edf9b11fc5b1449033b6610972db4f14c50886",
-                    "muse_glimmer_batching_worker": "3ddf18d2dfc7a39cdaddda384d83ad62d29b167b9bc01cb8029ff17b15ac1254",
+                    "muse_glimmer_batching_worker": "6f18da226aa024eeff5ca9693be011219c68fbc34da787da9693246434337ca3",
                 }
                 for name in names:
                     data = archive.read(alternate + name)
@@ -252,7 +252,7 @@ def check_wheel(wheel: Path) -> None:
                 hashes = {
                     "libmuse_excerpt.so": "f816a76187285c92419b117120e1d82c5f07e6e983fdf65b7dad93c7dfb0d2da",
                     "libggml-hip.so": "5d861708b80e163deb49e84864c944840e4e322a74e96553b2d353944ca2eb91",
-                    "muse_glimmer_batching_worker": "be48d4c224c8263e847aa2d6790b94fa29a5a4004e6ba267acc38ebba316e576",
+                    "muse_glimmer_batching_worker": "f3b72af705ca96553d1db9a432ca50a6340d03c66e50f6ff140b33d1d2b2465b",
                 }
                 for name, expected in hashes.items():
                     if hashlib.sha256(archive.read(prefix + name)).hexdigest() != expected:
@@ -261,7 +261,7 @@ def check_wheel(wheel: Path) -> None:
                 for flag, value in R14_FLAGS.items():
                     if env.get(flag) != value:
                         raise ValueError(f"Seven r14 requires {flag}={value}")
-                namespace = hashlib.sha256(f"r14(nvfp4):{hashes['libggml-hip.so']}".encode()).hexdigest()
+                namespace = hashlib.sha256(f"r14.3(nvfp4):{hashes['libggml-hip.so']}".encode()).hexdigest()
                 if env.get("MUSE_NV4_PREFIX_NAMESPACE") != namespace or any(
                     key.startswith(("MUSE_L4_", "MUSE_EAGLE_REJECT_")) or key == "MUSE_PREFIX_SPILL_DIR"
                     or str(value).startswith("/") for key, value in env.items()

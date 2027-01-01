@@ -42,8 +42,8 @@ def _payload(name, expected):
 
 def install_seven(package):
     """Expand both attested backends. Only the worker and HIP library differ."""
-    base = _payload("seven-gfx1100.zip", "5f7a4b2fecf53eba97d328e69659be4e46d06930f52add7c8914dcd577655d86")
-    pair = _payload("seven-dosa-gfx1100.zip", "f33a2a82754e1385a8f70c347096ef2b1dcf864afbbbb154c965ca6a484cb1c0")
+    base = _payload("seven-gfx1100.zip", "2197b597c4e503d3c0407e23a59549690a9e05fc424eb631829ac914d76b4ada")
+    pair = _payload("seven-dosa-gfx1100.zip", "15952408d2a1e8422475374750421a326493dd98f723fa25427f7eb6e039aa34")
     if pair.keys() != {"libggml-hip.so", "muse_glimmer_batching_worker"}:
         raise ValueError("Incomplete DoSA backend")
     for folder, payload in (("_native", base), ("_native_dosa", base | pair)):
